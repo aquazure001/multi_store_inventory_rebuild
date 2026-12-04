@@ -2738,21 +2738,7 @@ class _BillingPageState extends State<BillingPage> {
                         ],
                       ),
                       pw.SizedBox(height: 12),
-                      if (isInvoice)
-                        _billingBankInfo(assets.boldFont, issuer)
-                      else
-                        pw.Container(
-                          padding: const pw.EdgeInsets.all(10),
-                          decoration: pw.BoxDecoration(
-                            color: PdfColor.fromHex('#FAFAFA'),
-                            border: pw.Border.all(color: PdfColors.grey400),
-                            borderRadius: pw.BorderRadius.circular(3),
-                          ),
-                          child: pw.Text(
-                            '備考：本$docNounは、上記請求書に基づいて発行されています。',
-                            style: const pw.TextStyle(fontSize: 9),
-                          ),
-                        ),
+                      if (isInvoice) _billingBankInfo(assets.boldFont, issuer),
                     ],
                   ],
                 ),
