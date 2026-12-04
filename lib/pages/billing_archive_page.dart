@@ -172,7 +172,9 @@ class _BillingArchivePageState extends State<BillingArchivePage> {
     for (final entry in _entries) {
       final summary = entry.summary;
       if (summary.storeId.isNotEmpty) {
-        result[summary.storeId] = summary.storeName;
+        result[summary.storeId] = summary.storeId == 'manual_recipient'
+            ? '手入力の宛先'
+            : summary.storeName;
       }
     }
     final sorted = result.entries.toList()

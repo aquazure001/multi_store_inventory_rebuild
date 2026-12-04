@@ -32,6 +32,9 @@ class BillingPage extends StatefulWidget {
   State<BillingPage> createState() => _BillingPageState();
 }
 
+// 手入力の宛先で発行した書類の storeId。宛先マスタには登録しない。
+const _manualRecipientId = 'manual_recipient';
+
 class _BillingPageState extends State<BillingPage> {
   bool _loading = true;
   // 発注バッチ（明細ライン）の読み込み中フラグ。
@@ -840,7 +843,9 @@ class _BillingPageState extends State<BillingPage> {
       }
     }
     for (final invoice in _invoices) {
-      if (invoice.storeId.isNotEmpty && invoice.storeName.isNotEmpty) {
+      if (invoice.storeId != _manualRecipientId &&
+          invoice.storeId.isNotEmpty &&
+          invoice.storeName.isNotEmpty) {
         map[invoice.storeId] = invoice.storeName;
       }
     }
@@ -886,7 +891,9 @@ class _BillingPageState extends State<BillingPage> {
   }
 
   String _recipientTypeForOption(String optionId) =>
-      optionId.startsWith(_BillingRecipientEntry.optionPrefix)
+      optionId == _manualRecipientId
+      ? 'manual_entry'
+      : optionId.startsWith(_BillingRecipientEntry.optionPrefix)
       ? (_personalRecipients[optionId.substring(
                   _BillingRecipientEntry.optionPrefix.length,
                 )]
@@ -896,6 +903,15 @@ class _BillingPageState extends State<BillingPage> {
 
   _BillingIssuerProfile get _currentIssuer =>
       _issuerProfile ?? _BillingIssuerProfile.reStart;
+
+  _BillingRecipient _recipientFromData(Map<String, dynamic> data) {
+    final raw = data['recipient'];
+    return _BillingRecipient.fromMap(
+      raw is Map
+          ? raw.map((key, value) => MapEntry(key.toString(), value))
+          : <String, dynamic>{},
+    );
+  }
 
   _BillingIssuerProfile? _issuerSnapshot(Map<String, dynamic> data) {
     final raw = data['issuer'];
@@ -4592,6 +4608,7 @@ class _BillingPageState extends State<BillingPage> {
     String initialDueText = '',
     required String initialRecipientStoreId,
     required String initialRecipientStoreName,
+    required _BillingRecipient initialRecipient,
     required List<_BillingLine> initialLines,
   }) async {
     final dateController = TextEditingController(
@@ -4603,6 +4620,8 @@ class _BillingPageState extends State<BillingPage> {
         initialRecipientStoreName.isNotEmpty) {
       recipientStores[initialRecipientStoreId] = initialRecipientStoreName;
     }
+    recipientStores[_manualRecipientId] = '手入力する（宛先は保存しない）';
+    final manualRecipient = _ManualRecipientControllers(initialRecipient);
     String selectedRecipientStoreId = initialRecipientStoreId.isNotEmpty
         ? initialRecipientStoreId
         : (recipientStores.isEmpty ? '' : recipientStores.keys.first);
@@ -4658,7 +4677,7 @@ class _BillingPageState extends State<BillingPage> {
                         : selectedRecipientStoreId,
                     decoration: const InputDecoration(
                       border: OutlineInputBorder(),
-                      labelText: '保存済み宛先を使う店舗',
+                      labelText: '保存済み宛先を使う店舗・手入力',
                     ),
                     items: [
                       for (final entry in recipientStores.entries)
@@ -4672,9 +4691,14 @@ class _BillingPageState extends State<BillingPage> {
                           value ?? selectedRecipientStoreId;
                     }),
                   ),
+                  if (selectedRecipientStoreId == _manualRecipientId)
+                    ..._manualRecipientFields(manualRecipient),
                   const SizedBox(height: 8),
                   Builder(
                     builder: (_) {
+                      if (selectedRecipientStoreId == _manualRecipientId) {
+                        return const SizedBox.shrink();
+                      }
                       final selectedStoreName =
                           recipientStores[selectedRecipientStoreId] ??
                           initialRecipientStoreName;
@@ -4857,18 +4881,28 @@ class _BillingPageState extends State<BillingPage> {
               child: const Text('キャンセル'),
             ),
             ElevatedButton(
-              onPressed: () => Navigator.of(ctx).pop(
-                _ManualEditInput(
-                  dateText: dateController.text,
-                  dueText: dueController.text,
-                  recipient: _recipientForStoreWithName(
-                    selectedRecipientStoreId,
-                    recipientStores[selectedRecipientStoreId] ??
-                        initialRecipientStoreName,
+              onPressed: () {
+                if (selectedRecipientStoreId == _manualRecipientId &&
+                    !_ensureManualRecipientName(
+                      manualRecipient.toRecipient(),
+                    )) {
+                  return;
+                }
+                Navigator.of(ctx).pop(
+                  _ManualEditInput(
+                    dateText: dateController.text,
+                    dueText: dueController.text,
+                    recipient: selectedRecipientStoreId == _manualRecipientId
+                        ? manualRecipient.toRecipient()
+                        : _recipientForStoreWithName(
+                            selectedRecipientStoreId,
+                            recipientStores[selectedRecipientStoreId] ??
+                                initialRecipientStoreName,
+                          ),
+                    rows: rows,
                   ),
-                  rows: rows,
-                ),
-              ),
+                );
+              },
               child: const Text('保存してPDF再作成'),
             ),
           ],
@@ -4927,14 +4961,16 @@ class _BillingPageState extends State<BillingPage> {
         initialDueText: currentDue == '-' ? '' : currentDue,
         initialRecipientStoreId: invoice.storeId,
         initialRecipientStoreName: invoice.storeName,
+        initialRecipient: _recipientFromData(data),
         initialLines: lines,
       );
       if (input == null) return;
       rowsToDispose = input.rows;
-      final editedLines = _billingLinesFromEditRows(
-        input.rows,
-        invoice.storeName,
-      );
+      final isManualRecipient = invoice.storeId == _manualRecipientId;
+      final storeName = isManualRecipient
+          ? input.recipient.name
+          : invoice.storeName;
+      final editedLines = _billingLinesFromEditRows(input.rows, storeName);
       if (editedLines.isEmpty) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -4964,7 +5000,7 @@ class _BillingPageState extends State<BillingPage> {
         no: invoice.invoiceNo,
         date: issuedAt,
         billingMonth: _billingMonthFromData(data, invoice),
-        storeName: invoice.storeName,
+        storeName: storeName,
         billingTypeText: invoice.billingItemTypesText,
         recipient: recipient,
         paymentDueTextOverride: dueText,
@@ -4988,6 +5024,7 @@ class _BillingPageState extends State<BillingPage> {
         'paymentDueDateLocal': dueDate.toIso8601String(),
         'paymentDueText': dueText,
         'recipient': recipient.toMap(),
+        'storeName': storeName,
         'pdfDateLocal': issuedAt.toIso8601String(),
         'editedAt': FieldValue.serverTimestamp(),
         'editedAtLocal': editedAt.toIso8601String(),
@@ -4998,7 +5035,7 @@ class _BillingPageState extends State<BillingPage> {
         'invoiceNo': invoice.invoiceNo,
         'billingMonth': invoice.billingMonth,
         'storeId': invoice.storeId,
-        'storeName': invoice.storeName,
+        'storeName': storeName,
         'recipient': recipient.toMap(),
         'paymentDueDateLocal': dueDate.toIso8601String(),
         'paymentDueText': dueText,
@@ -5063,14 +5100,16 @@ class _BillingPageState extends State<BillingPage> {
         showDueDate: false,
         initialRecipientStoreId: invoice.storeId,
         initialRecipientStoreName: invoice.storeName,
+        initialRecipient: _recipientFromData(data),
         initialLines: lines,
       );
       if (input == null) return;
       rowsToDispose = input.rows;
-      final editedLines = _billingLinesFromEditRows(
-        input.rows,
-        invoice.storeName,
-      );
+      final isManualRecipient = invoice.storeId == _manualRecipientId;
+      final storeName = isManualRecipient
+          ? input.recipient.name
+          : invoice.storeName;
+      final editedLines = _billingLinesFromEditRows(input.rows, storeName);
       if (editedLines.isEmpty) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -5095,7 +5134,7 @@ class _BillingPageState extends State<BillingPage> {
         no: invoice.invoiceNo,
         date: issuedAt,
         billingMonth: billingMonth,
-        storeName: invoice.storeName,
+        storeName: storeName,
         billingTypeText: invoice.billingItemTypesText,
         recipient: recipient,
         paymentDueTextOverride: null,
@@ -5117,6 +5156,7 @@ class _BillingPageState extends State<BillingPage> {
         'tax8': totals['tax8'],
         'total': totals['total'],
         'recipient': recipient.toMap(),
+        'storeName': storeName,
         'pdfDateLocal': issuedAt.toIso8601String(),
         'editedAt': FieldValue.serverTimestamp(),
         'editedAtLocal': DateTime.now().toIso8601String(),
@@ -5131,7 +5171,7 @@ class _BillingPageState extends State<BillingPage> {
         'invoiceNo': invoice.invoiceNo,
         'billingMonth': invoice.billingMonth,
         'storeId': invoice.storeId,
-        'storeName': invoice.storeName,
+        'storeName': storeName,
         'recipient': recipient.toMap(),
         'updatedAt': FieldValue.serverTimestamp(),
         'updatedAtLocal': DateTime.now().toIso8601String(),
@@ -5366,22 +5406,48 @@ class _BillingPageState extends State<BillingPage> {
     }
   }
 
-  Future<void> _createManualInvoice() async {
-    if (!await _ensureIssuerReady()) return;
-    if (!mounted) return;
-    final availableStores = _manualIssuanceStoreOptions();
-    if (availableStores.isEmpty) {
+  List<Widget> _manualRecipientFields(_ManualRecipientControllers input) => [
+    for (final field in [
+      (input.name, '宛名（必須、例：山田太郎 様）'),
+      (input.postal, '郵便番号（空欄可）'),
+      (input.address1, '住所1（空欄可）'),
+      (input.address2, '住所2・建物名など（空欄可）'),
+    ]) ...[
+      const SizedBox(height: 8),
+      TextField(
+        controller: field.$1,
+        decoration: InputDecoration(
+          border: const OutlineInputBorder(),
+          labelText: field.$2,
+        ),
+      ),
+    ],
+  ];
+
+  bool _ensureManualRecipientName(_BillingRecipient recipient) {
+    if (recipient.name.isNotEmpty) return true;
+    if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('店舗が登録されていません（店舗一覧画面から店舗を追加してください）'),
+          content: Text('宛名を入力してください'),
           backgroundColor: Colors.orange,
         ),
       );
-      return;
     }
+    return false;
+  }
+
+  Future<void> _createManualInvoice() async {
+    if (!await _ensureIssuerReady()) return;
+    if (!mounted) return;
+    final availableStores = {
+      ..._manualIssuanceStoreOptions(),
+      _manualRecipientId: '手入力する（宛先は保存しない）',
+    };
     var dialogStoreId = availableStores.containsKey(_selectedStoreId)
         ? _selectedStoreId
         : availableStores.keys.first;
+    final manualRecipient = _ManualRecipientControllers();
     final dueController = TextEditingController();
     final monthController = TextEditingController(
       text: _monthInputText(_selectedMonth),
@@ -5411,7 +5477,7 @@ class _BillingPageState extends State<BillingPage> {
                       initialValue: dialogStoreId,
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
-                        labelText: '店舗',
+                        labelText: '宛先（店舗・保存済み宛先・手入力）',
                       ),
                       items: [
                         for (final entry in availableStores.entries)
@@ -5424,8 +5490,12 @@ class _BillingPageState extends State<BillingPage> {
                         if (value != null) dialogStoreId = value;
                       }),
                     ),
-                    const SizedBox(height: 8),
-                    Text('宛名: ${dialogRecipient.name}'),
+                    if (dialogStoreId == _manualRecipientId)
+                      ..._manualRecipientFields(manualRecipient)
+                    else ...[
+                      const SizedBox(height: 8),
+                      Text('宛名: ${dialogRecipient.name}'),
+                    ],
                     const SizedBox(height: 8),
                     TextField(
                       controller: monthController,
@@ -5528,6 +5598,12 @@ class _BillingPageState extends State<BillingPage> {
               ),
               ElevatedButton(
                 onPressed: () {
+                  if (dialogStoreId == _manualRecipientId &&
+                      !_ensureManualRecipientName(
+                        manualRecipient.toRecipient(),
+                      )) {
+                    return;
+                  }
                   Navigator.of(ctx).pop(
                     _ManualInvoiceInput(
                       storeId: dialogStoreId,
@@ -5580,8 +5656,14 @@ class _BillingPageState extends State<BillingPage> {
     }
 
     final storeId = result.storeId;
-    final storeName = availableStores[storeId] ?? '';
-    final recipient = _recipientForStoreWithName(storeId, storeName);
+    final isManualRecipient = storeId == _manualRecipientId;
+    final typedRecipient = manualRecipient.toRecipient();
+    final storeName = isManualRecipient
+        ? typedRecipient.name
+        : availableStores[storeId] ?? '';
+    final recipient = isManualRecipient
+        ? typedRecipient
+        : _recipientForStoreWithName(storeId, storeName);
     final billingMonth = _parseOptionalMonth(result.monthText);
     final dueBaseMonth =
         billingMonth ?? DateTime(DateTime.now().year, DateTime.now().month);
@@ -5767,19 +5849,14 @@ class _BillingPageState extends State<BillingPage> {
     final docLabel = isShuryoshuu ? '任意領収書' : '任意受領書';
     final actionNoun = isShuryoshuu ? '領収' : '受領';
     final billingTypeLabel = isShuryoshuu ? '任意領収' : '任意受領';
-    final availableStores = _manualIssuanceStoreOptions();
-    if (availableStores.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('店舗が登録されていません（店舗一覧画面から店舗を追加してください）'),
-          backgroundColor: Colors.orange,
-        ),
-      );
-      return;
-    }
+    final availableStores = {
+      ..._manualIssuanceStoreOptions(),
+      _manualRecipientId: '手入力する（宛先は保存しない）',
+    };
     var dialogStoreId = availableStores.containsKey(_selectedStoreId)
         ? _selectedStoreId
         : availableStores.keys.first;
+    final manualRecipient = _ManualRecipientControllers();
     final issueDateController = TextEditingController();
     final monthController = TextEditingController(
       text: _monthInputText(_selectedMonth),
@@ -5809,7 +5886,7 @@ class _BillingPageState extends State<BillingPage> {
                       initialValue: dialogStoreId,
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
-                        labelText: '店舗',
+                        labelText: '宛先（店舗・保存済み宛先・手入力）',
                       ),
                       items: [
                         for (final entry in availableStores.entries)
@@ -5822,8 +5899,12 @@ class _BillingPageState extends State<BillingPage> {
                         if (value != null) dialogStoreId = value;
                       }),
                     ),
-                    const SizedBox(height: 8),
-                    Text('宛名: ${dialogRecipient.name}'),
+                    if (dialogStoreId == _manualRecipientId)
+                      ..._manualRecipientFields(manualRecipient)
+                    else ...[
+                      const SizedBox(height: 8),
+                      Text('宛名: ${dialogRecipient.name}'),
+                    ],
                     const SizedBox(height: 8),
                     TextField(
                       controller: monthController,
@@ -5926,6 +6007,12 @@ class _BillingPageState extends State<BillingPage> {
               ),
               ElevatedButton(
                 onPressed: () {
+                  if (dialogStoreId == _manualRecipientId &&
+                      !_ensureManualRecipientName(
+                        manualRecipient.toRecipient(),
+                      )) {
+                    return;
+                  }
                   Navigator.of(ctx).pop(
                     _ManualReceiptInput(
                       storeId: dialogStoreId,
@@ -5978,8 +6065,14 @@ class _BillingPageState extends State<BillingPage> {
     }
 
     final storeId = result.storeId;
-    final storeName = availableStores[storeId] ?? '';
-    final recipient = _recipientForStoreWithName(storeId, storeName);
+    final isManualRecipient = storeId == _manualRecipientId;
+    final typedRecipient = manualRecipient.toRecipient();
+    final storeName = isManualRecipient
+        ? typedRecipient.name
+        : availableStores[storeId] ?? '';
+    final recipient = isManualRecipient
+        ? typedRecipient
+        : _recipientForStoreWithName(storeId, storeName);
     final billingMonth = _parseOptionalMonth(result.monthText);
     final issuedAt = _manualIssueDate(result.issueDateText);
     final lines = _manualLinesFromRows(result.rows, storeId, storeName);
@@ -6779,6 +6872,26 @@ class _BillingRecipient {
     'address1': address1,
     'address2': address2,
   };
+}
+
+class _ManualRecipientControllers {
+  _ManualRecipientControllers([_BillingRecipient? initial])
+    : name = TextEditingController(text: initial?.name ?? ''),
+      postal = TextEditingController(text: initial?.postal ?? ''),
+      address1 = TextEditingController(text: initial?.address1 ?? ''),
+      address2 = TextEditingController(text: initial?.address2 ?? '');
+
+  final TextEditingController name;
+  final TextEditingController postal;
+  final TextEditingController address1;
+  final TextEditingController address2;
+
+  _BillingRecipient toRecipient() => _BillingRecipient(
+    name: name.text.trim(),
+    postal: postal.text.trim(),
+    address1: address1.text.trim(),
+    address2: address2.text.trim(),
+  );
 }
 
 class _ManualBillingLineControllers {
