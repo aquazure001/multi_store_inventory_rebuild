@@ -2639,7 +2639,7 @@ class _BillingPageState extends State<BillingPage> {
                                 if (useRestartBranding)
                                   pw.Positioned(
                                     right: 6,
-                                    top: 58,
+                                    top: 48,
                                     child: pw.Opacity(
                                       opacity: 0.92,
                                       child: pw.Image(
