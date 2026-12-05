@@ -182,6 +182,10 @@ class _StoreInventoryPageState extends State<StoreInventoryPage>
       testerStocks: _parseStocksForStore(v2TMap, widget.store.id),
       equipmentStocks: _parseStocksForStore(v2EMap, widget.store.id),
       baseStocks: parsedBaseStocks,
+      testerBaseStocks: _testerBaselines(
+        parsedBaseStocks,
+        _sharedItemIds(master.products, master.testers),
+      ),
       orderedProductStocks: orderedProducts,
       orderedTesterStocks: orderedTesters,
       orderedEquipmentStocks: orderedEquipments,
@@ -256,6 +260,7 @@ class _StoreInventoryPageState extends State<StoreInventoryPage>
                     testerStocks: {},
                     equipmentStocks: {},
                     baseStocks: {},
+                    testerBaseStocks: {},
                   );
 
               return TabBarView(
@@ -265,6 +270,7 @@ class _StoreInventoryPageState extends State<StoreInventoryPage>
                     items: data.products,
                     stocks: data.productStocks,
                     baseStocks: data.baseStocks,
+                    sharedIds: _sharedItemIds(data.products, data.testers),
                     orderedStocks: data.orderedProductStocks,
                     orderMetas: data.productOrderMetas,
                     storeId: widget.store.id,
@@ -278,7 +284,8 @@ class _StoreInventoryPageState extends State<StoreInventoryPage>
                     title: 'テスター',
                     items: data.testers,
                     stocks: data.testerStocks,
-                    baseStocks: data.baseStocks,
+                    baseStocks: data.testerBaseStocks,
+                    sharedIds: _sharedItemIds(data.products, data.testers),
                     orderedStocks: data.orderedTesterStocks,
                     orderMetas: data.testerOrderMetas,
                     storeId: widget.store.id,
@@ -322,6 +329,7 @@ class _InventoryList extends StatefulWidget {
     required this.items,
     required this.stocks,
     required this.baseStocks,
+    this.sharedIds = const {},
     required this.storeId,
     required this.storeName,
     this.orderedStocks = const {},
@@ -336,6 +344,8 @@ class _InventoryList extends StatefulWidget {
   final List<LegacyItem> items;
   final Map<String, int> stocks;
   final Map<String, int> baseStocks;
+  // 商品とテスターの両方に存在する品目ID
+  final Set<String> sharedIds;
   final String storeId;
   final String storeName;
   final Map<String, int> orderedStocks;
@@ -639,9 +649,23 @@ class _InventoryListState extends State<_InventoryList> {
     );
 
     final docRef = AppSession.baselineDoc;
-    final updates = <String, dynamic>{'${widget.storeId}.${item.id}': result};
+    final isShared = widget.sharedIds.contains(item.id);
+    final baseKey = isShared && _typeKey == 'testers'
+        ? _testerBaselineKey(item.id)
+        : item.id;
+    final updates = <String, dynamic>{'${widget.storeId}.$baseKey': result};
     debugPrint('[基準在庫DEBUG] Firestore書き込み開始: updates=$updates');
     try {
+      // 商品側を変えるとき、テスターが従来の値を共有したままなら
+      // 変更前の値をテスター用キーに固定してから分離する。
+      if (isShared && _typeKey == 'products') {
+        final current = (await docRef.get()).data()?[widget.storeId];
+        final testerKey = _testerBaselineKey(item.id);
+        final storeMap = current is Map ? current : const {};
+        if (storeMap[testerKey] == null) {
+          updates['${widget.storeId}.$testerKey'] = storeMap[item.id] ?? 0;
+        }
+      }
       await docRef.update(updates);
       debugPrint('[基準在庫DEBUG] Firestore書き込み成功: updates=$updates');
     } on FirebaseException catch (e) {
@@ -650,7 +674,11 @@ class _InventoryListState extends State<_InventoryList> {
       );
       if (e.code == 'not-found') {
         await docRef.set({
-          widget.storeId: {item.id: result},
+          widget.storeId: {
+            baseKey: result,
+            if (isShared && _typeKey == 'products')
+              _testerBaselineKey(item.id): 0,
+          },
         });
         debugPrint('[基準在庫DEBUG] not-found のため docRef.set() でフォールバック書き込み完了');
       } else {

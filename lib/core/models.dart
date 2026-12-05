@@ -362,29 +362,46 @@ Map<String, _OrderMeta> _parseOrderMetasForStore(
   return result;
 }
 
-// v1(商品) + v2(テスター・備品) を1つのマップにマージ
-Map<String, int> _parseMergedStocksForStore(
+// 商品(v1)とテスター・備品(v2)の在庫を種類ごとに分けて読む。
+// 商品とテスターで同じ品目IDを持つものがあるため、1つのマップに混ぜない。
+Map<String, Map<String, int>> _parseStocksByTypeForStore(
   Map<String, dynamic> v1Data,
   Map v2TMap,
   Map v2EMap,
   String storeId,
+) => {
+  'products': _parseStocksForStore(v1Data, storeId),
+  'testers': _parseStocksForStore(Map<String, dynamic>.from(v2TMap), storeId),
+  'equipments': _parseStocksForStore(
+    Map<String, dynamic>.from(v2EMap),
+    storeId,
+  ),
+};
+
+// 商品とテスターの両方に存在する品目ID。
+Set<String> _sharedItemIds(
+  List<LegacyItem> products,
+  List<LegacyItem> testers,
+) => products
+    .map((item) => item.id)
+    .toSet()
+    .intersection(testers.map((item) => item.id).toSet());
+
+// 基準在庫の保存キー。基準在庫は店舗ごとに品目IDだけで保存しているため、
+// 商品とIDが重なるテスターだけ別キーにする。
+String _testerBaselineKey(String itemId) => 'testers__$itemId';
+
+// テスター用の基準在庫。別キーが未保存の間は従来の値を引き継ぐ。
+Map<String, int> _testerBaselines(
+  Map<String, int> baselines,
+  Set<String> sharedIds,
 ) {
-  final merged = <String, int>{};
-  merged.addAll(_parseStocksForStore(v1Data, storeId));
-  for (final sub in [v2TMap, v2EMap]) {
-    final storeData = sub[storeId];
-    if (storeData is Map) {
-      for (final e in storeData.entries) {
-        final v = e.value;
-        if (v is int) {
-          merged[e.key.toString()] = v;
-        } else if (v is num) {
-          merged[e.key.toString()] = v.toInt();
-        }
-      }
-    }
+  final result = Map<String, int>.from(baselines);
+  for (final id in sharedIds) {
+    final own = baselines[_testerBaselineKey(id)];
+    if (own != null) result[id] = own;
   }
-  return merged;
+  return result;
 }
 
 // コード・名前のナチュラルソート（T1<T2<T10、あ<い<う）

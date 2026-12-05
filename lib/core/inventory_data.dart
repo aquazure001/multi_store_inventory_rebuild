@@ -107,6 +107,7 @@ class _InventoryData {
     required this.testerStocks,
     required this.equipmentStocks,
     required this.baseStocks,
+    required this.testerBaseStocks,
     this.orderedProductStocks = const {},
     this.orderedTesterStocks = const {},
     this.orderedEquipmentStocks = const {},
@@ -123,6 +124,7 @@ class _InventoryData {
   final Map<String, int> testerStocks;
   final Map<String, int> equipmentStocks;
   final Map<String, int> baseStocks;
+  final Map<String, int> testerBaseStocks;
   final Map<String, int> orderedProductStocks;
   final Map<String, int> orderedTesterStocks;
   final Map<String, int> orderedEquipmentStocks;

@@ -179,10 +179,10 @@ class _OrderListPageState extends State<OrderListPage> {
         }
       }
 
-      final stockByStoreId = <String, Map<String, int>>{};
+      final stockByStoreId = <String, Map<String, Map<String, int>>>{};
       final baseByStoreId = <String, Map<String, int>>{};
       for (final store in stores) {
-        stockByStoreId[store.id] = _parseMergedStocksForStore(
+        stockByStoreId[store.id] = _parseStocksByTypeForStore(
           stocksData,
           v2TMap,
           v2EMap,
@@ -209,10 +209,11 @@ class _OrderListPageState extends State<OrderListPage> {
         }
       }
 
+      final sharedIds = _sharedItemIds(products, testers);
       final entries = <_OrderEntry>[];
       for (final store in stores) {
-        final stocks = stockByStoreId[store.id] ?? const <String, int>{};
-        final bases = baseByStoreId[store.id] ?? const <String, int>{};
+        final storeBases = baseByStoreId[store.id] ?? const <String, int>{};
+        final testerBases = _testerBaselines(storeBases, sharedIds);
 
         for (final typeEntry in <(String, List<LegacyItem>)>[
           ('商品', products),
@@ -222,6 +223,9 @@ class _OrderListPageState extends State<OrderListPage> {
           final typeName = typeEntry.$1;
           final typeKey = _typeKeyForType(typeName);
           final items = typeEntry.$2;
+          final stocks =
+              stockByStoreId[store.id]?[typeKey] ?? const <String, int>{};
+          final bases = typeKey == 'testers' ? testerBases : storeBases;
           for (final item in items) {
             if (item.discontinued) continue;
             final b = bases[item.id] ?? 0;
@@ -246,7 +250,7 @@ class _OrderListPageState extends State<OrderListPage> {
                 allStoreStocks: {
                   for (final stockStore in stores)
                     stockStore.name:
-                        stockByStoreId[stockStore.id]?[item.id] ?? 0,
+                        stockByStoreId[stockStore.id]?[typeKey]?[item.id] ?? 0,
                 },
               );
               entries.add(entry);

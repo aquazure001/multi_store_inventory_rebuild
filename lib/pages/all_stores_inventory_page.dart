@@ -19,7 +19,8 @@ class _AllStoresData {
   final List<LegacyItem> products;
   final List<LegacyItem> testers;
   final List<LegacyItem> equipments;
-  final Map<String, Map<String, int>> stocksByStore;
+  // 種類(products/testers/equipments) → 店舗ID → 品目ID → 在庫数
+  final Map<String, Map<String, Map<String, int>>> stocksByStore;
   // 全店舗ではなく、一部の店舗のみに絞り込まれているかどうか（案内バナー表示用）
   final bool isRestricted;
 }
@@ -51,14 +52,21 @@ class AllStoresInventoryPage extends StatelessWidget {
         ? v2Raw['equipments'] as Map
         : {};
 
-    final stocksByStore = <String, Map<String, int>>{};
+    final stocksByStore = <String, Map<String, Map<String, int>>>{
+      'products': {},
+      'testers': {},
+      'equipments': {},
+    };
     for (final store in visibleStores) {
-      stocksByStore[store.id] = _parseMergedStocksForStore(
+      final byType = _parseStocksByTypeForStore(
         stocksData,
         v2TMap,
         v2EMap,
         store.id,
       );
+      for (final entry in byType.entries) {
+        stocksByStore[entry.key]![store.id] = entry.value;
+      }
     }
 
     return _AllStoresData(
@@ -167,17 +175,17 @@ class AllStoresInventoryPage extends StatelessWidget {
                         _AllStoresItemList(
                           items: data.products,
                           stores: data.stores,
-                          stocksByStore: data.stocksByStore,
+                          stocksByStore: data.stocksByStore['products']!,
                         ),
                         _AllStoresItemList(
                           items: data.testers,
                           stores: data.stores,
-                          stocksByStore: data.stocksByStore,
+                          stocksByStore: data.stocksByStore['testers']!,
                         ),
                         _AllStoresItemList(
                           items: data.equipments,
                           stores: data.stores,
-                          stocksByStore: data.stocksByStore,
+                          stocksByStore: data.stocksByStore['equipments']!,
                         ),
                       ],
                     ),
