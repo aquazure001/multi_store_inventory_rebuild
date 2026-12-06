@@ -29,6 +29,7 @@ part 'pages/past_order_pdf_page.dart';
 part 'pages/inventory_snapshot_page.dart';
 part 'pages/order_request_history_page.dart';
 part 'pages/special_order_page.dart';
+part 'pages/special_order_paste.dart';
 part 'pages/store_inventory_page.dart';
 part 'pages/store_list_page.dart';
 part 'pages/settings_page.dart';

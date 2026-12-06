@@ -2256,6 +2256,40 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     }
   }
 
+  /// リスタートAIからコピーした行を貼り付けて、特別発注・新商品発注をまとめて登録する。
+  Future<void> _pasteImport() async {
+    final toAdd = await showDialog<List<SpecialOrderItem>>(
+      context: context,
+      builder: (ctx) => _SpecialOrderPasteDialog(existing: _items),
+    );
+    if (toAdd == null || toAdd.isEmpty) return;
+    try {
+      await AppSession.doc('special_orders').set({
+        'items': FieldValue.arrayUnion([for (final i in toAdd) i.toMap()]),
+      }, SetOptions(merge: true));
+      var masterAdded = 0;
+      for (final item in toAdd) {
+        final result = await _addToProductAndTesterMastersIfMissing(item);
+        if (result == _MasterAddResult.added) masterAdded += 1;
+      }
+      setState(() => _items.insertAll(0, toAdd));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${toAdd.length}件を登録しました（マスタ追加 $masterAdded件）'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('一括登録失敗: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
   Future<_MasterAddResult> _addToProductAndTesterMastersIfMissing(
     SpecialOrderItem item,
   ) async {
@@ -4622,6 +4656,11 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
                   ),
                 );
               },
+            ),
+            IconButton(
+              icon: const Icon(Icons.content_paste_go),
+              tooltip: '貼り付けて一括登録',
+              onPressed: _pasteImport,
             ),
             IconButton(
               icon: const Icon(Icons.sync),
