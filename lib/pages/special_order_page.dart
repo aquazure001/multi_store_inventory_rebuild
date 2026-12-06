@@ -4639,7 +4639,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
             ? null
             : const TabBar(
                 tabs: [
-                  Tab(text: '新商品'),
+                  Tab(text: '特別発注・新商品'),
                   Tab(text: 'ホームケアセット'),
                 ],
               ),
