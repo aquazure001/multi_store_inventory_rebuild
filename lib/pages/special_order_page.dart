@@ -1888,6 +1888,62 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     }
   }
 
+  // 誤発注の取消。未入荷（発注中）のロット発注記録のみ削除できる。
+  // 入荷済みにしていないので在庫（入荷済み累計）には影響しない。
+  Future<void> _cancelLotOrder(
+    _LotOrderEntry entry, {
+    required String field,
+    required Map<String, _LotOrderEntry> store,
+  }) async {
+    if (!_canManageSpecialStock) return;
+    if (entry.isArrived) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('発注を取り消しますか？'),
+        content: Text(
+          '${entry.lotCount} ロット × ${entry.lotSize} 個 = ${entry.qty} 個\n\n'
+          'この発注記録を削除します（在庫は変わりません）。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('戻る'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('取り消す'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await AppSession.doc(
+        'special_orders',
+      ).update({'$field.${entry.id}': FieldValue.delete()});
+      setState(() => store.remove(entry.id));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${entry.qty} 個の発注を取り消しました'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('取消失敗: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
   Future<void> _markHomeCareLotOrderArrived(
     SpecialOrderItem item,
     _LotOrderEntry entry,
@@ -3771,6 +3827,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     required VoidCallback onPlaceOrder,
     required List<_LotOrderEntry> lotOrders,
     required void Function(_LotOrderEntry) onMarkArrived,
+    required void Function(_LotOrderEntry) onCancel,
   }) {
     // ロット発注セクション（ロットサイズ設定・発注・発注履歴）は
     // 管理者・統括管理者のみに表示する。一般メンバーには一切表示しない。
@@ -3940,7 +3997,17 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
                         ],
                       ),
                     ),
-                    if (!o.isArrived && _canManageSpecialStock)
+                    if (!o.isArrived && _canManageSpecialStock) ...[
+                      TextButton(
+                        onPressed: () => onCancel(o),
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.red,
+                          minimumSize: const Size(0, 34),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('取消'),
+                      ),
+                      const SizedBox(width: 4),
                       ElevatedButton(
                         onPressed: () => onMarkArrived(o),
                         style: ElevatedButton.styleFrom(
@@ -3951,8 +4018,8 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
                           foregroundColor: Colors.white,
                         ),
                         child: const Text('入荷した'),
-                      )
-                    else if (o.isArrived)
+                      ),
+                    ] else if (o.isArrived)
                       Icon(
                         Icons.check_circle,
                         color: Colors.green.shade600,
@@ -4005,6 +4072,11 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
           onPlaceOrder: () => _placeNewProductLotOrder(item),
           lotOrders: _newProductLotOrdersForLot(lot.key),
           onMarkArrived: (o) => _markNewProductLotOrderArrived(item, o),
+          onCancel: (o) => _cancelLotOrder(
+            o,
+            field: 'newProductLotOrders',
+            store: _newProductLotOrders,
+          ),
         ),
       ],
     );
@@ -4279,6 +4351,11 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
           onPlaceOrder: () => _placeHomeCareLotOrder(item),
           lotOrders: _homeCareLotOrdersForLot(lot.key),
           onMarkArrived: (o) => _markHomeCareLotOrderArrived(item, o),
+          onCancel: (o) => _cancelLotOrder(
+            o,
+            field: 'homeCareLotOrders',
+            store: _homeCareLotOrders,
+          ),
         ),
       ],
     );
