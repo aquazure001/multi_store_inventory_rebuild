@@ -55,4 +55,13 @@ void main() {
     expect(csv, contains('"\'=A1"'));
     expect('顧客注文'.allMatches(csv).length, 2);
   });
+
+  test('残す期間内の販売終了分は削除の対象にしない', () {
+    final now = DateTime(2026, 8, 31, 15);
+    bool ok(DateTime end, int months) =>
+        isSpecialOrderArchivable(end, months, now);
+    expect(ok(DateTime(2026, 2, 28), 6), isTrue);
+    expect(ok(DateTime(2026, 3, 1), 6), isFalse);
+    expect(ok(DateTime(2026, 8, 30), 0), isTrue);
+  });
 }

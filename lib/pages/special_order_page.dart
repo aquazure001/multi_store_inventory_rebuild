@@ -24,6 +24,8 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
   String? _archivedCsv;
   Set<String> _archivedIds = {};
   bool _archiveBusy = false;
+  // 販売終了からこの月数がたつまでは、削除の対象にしない。
+  int _archiveKeepMonths = 6;
   Map<String, _HomeCareLotStock> _homeCareLots = {};
   final Map<String, _HomeCareCustomerOrderEntry> _homeCareCustomerOrders = {};
   // ロット発注履歴。{entryId: エントリ}。各エントリが lotKey を持つ。
@@ -4510,9 +4512,9 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
           ElevatedButton.icon(
             onPressed: _archiveBusy || items.isEmpty
                 ? null
-                : () => _saveArchiveCsv(items),
-            icon: const Icon(Icons.download, size: 18),
-            label: Text('表示中の${items.length}件をCSVで保存'),
+                : () => _selectArchiveItems(items),
+            icon: const Icon(Icons.checklist, size: 18),
+            label: const Text('商品を選んでCSVで保存'),
           ),
           OutlinedButton.icon(
             onPressed: _archiveBusy || _archivedCsv == null
@@ -4527,12 +4529,139 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
             ),
           ),
           Text(
-            '検索で絞ると、その分だけを保存できます。',
+            '削除できるのは、CSVに保存した商品だけです。',
             style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _selectArchiveItems(List<SpecialOrderItem> items) async {
+    final selected = <String>{};
+    var months = _archiveKeepMonths;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final now = DateTime.now();
+          final candidates = items
+              .where((i) => isSpecialOrderArchivable(i.salesEnd, months, now))
+              .toList();
+          final keptCount = items.length - candidates.length;
+          final allSelected =
+              candidates.isNotEmpty && selected.length == candidates.length;
+          return AlertDialog(
+            title: const Text('削除する商品を選ぶ'),
+            content: SizedBox(
+              width: 520,
+              height: 480,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Text('残す期間: '),
+                      DropdownButton<int>(
+                        value: months,
+                        items: const [
+                          DropdownMenuItem(value: 1, child: Text('1か月')),
+                          DropdownMenuItem(value: 3, child: Text('3か月')),
+                          DropdownMenuItem(value: 6, child: Text('6か月')),
+                          DropdownMenuItem(value: 12, child: Text('1年')),
+                          DropdownMenuItem(value: 24, child: Text('2年')),
+                          DropdownMenuItem(value: 0, child: Text('指定なし')),
+                        ],
+                        onChanged: (value) => setDialogState(() {
+                          months = value ?? months;
+                          // 対象外になった商品は選択から外す。
+                          selected.removeWhere(
+                            (id) => !items.any(
+                              (i) =>
+                                  i.id == id &&
+                                  isSpecialOrderArchivable(
+                                    i.salesEnd,
+                                    months,
+                                    now,
+                                  ),
+                            ),
+                          );
+                        }),
+                      ),
+                    ],
+                  ),
+                  if (keptCount > 0)
+                    Text(
+                      '販売終了から期間がたっていない $keptCount 件は表示していません。',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  CheckboxListTile(
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text('すべて選択（${candidates.length}件）'),
+                    value: allSelected,
+                    onChanged: candidates.isEmpty
+                        ? null
+                        : (v) => setDialogState(() {
+                            selected.clear();
+                            if (v == true) {
+                              selected.addAll(candidates.map((i) => i.id));
+                            }
+                          }),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: candidates.isEmpty
+                        ? const Center(child: Text('対象の商品はありません'))
+                        : ListView.builder(
+                            itemCount: candidates.length,
+                            itemBuilder: (_, index) {
+                              final item = candidates[index];
+                              return CheckboxListTile(
+                                dense: true,
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                title: Text(item.name),
+                                subtitle: Text(
+                                  'コード: ${item.code}　'
+                                  '販売期間: ${_fmtDateSlash(item.salesStart)}'
+                                  ' 〜 ${_fmtDateSlash(item.salesEnd)}',
+                                ),
+                                value: selected.contains(item.id),
+                                onChanged: (v) => setDialogState(() {
+                                  if (v == true) {
+                                    selected.add(item.id);
+                                  } else {
+                                    selected.remove(item.id);
+                                  }
+                                }),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('戻る'),
+              ),
+              ElevatedButton(
+                onPressed: selected.isEmpty
+                    ? null
+                    : () => Navigator.of(ctx).pop(true),
+                child: Text('${selected.length}件をCSVで保存'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted) return;
+    _archiveKeepMonths = months;
+    if (confirmed != true) return;
+    await _saveArchiveCsv(items.where((i) => selected.contains(i.id)).toList());
   }
 
   Map<String, String> get _storeNamesById => {

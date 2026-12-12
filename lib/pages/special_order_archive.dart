@@ -15,6 +15,15 @@ String specialOrderHomeCareLotKey(String code, String name) {
 String specialOrderNewProductLotKey(String code, String name) =>
     'np_${specialOrderHomeCareLotKey(code, name)}';
 
+/// 販売終了から [months] か月以上たっているか。0 は期間の指定なし。
+bool isSpecialOrderArchivable(DateTime salesEnd, int months, DateTime now) {
+  if (months <= 0) return true;
+  // 月末をまたぐ場合は、その月の末日にそろえる（8/31の6か月前は2/28）。
+  final lastDay = DateTime(now.year, now.month - months + 1, 0).day;
+  final cutoff = DateTime(now.year, now.month - months, min(now.day, lastDay));
+  return !DateTime(salesEnd.year, salesEnd.month, salesEnd.day).isAfter(cutoff);
+}
+
 /// 削除内容。[updates] の値が null の項目はドキュメントから消す。
 class SpecialOrderPurgePlan {
   const SpecialOrderPurgePlan({
