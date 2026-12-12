@@ -20,6 +20,10 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
   List<LegacyStore> _stores = [];
   Map<String, Map<String, int>> _orders = {};
   Map<String, Map<String, int>> _deliveries = {};
+  // 販売終了ページで保存したCSVと、その対象の商品ID。削除はこの組にだけ行う。
+  String? _archivedCsv;
+  Set<String> _archivedIds = {};
+  bool _archiveBusy = false;
   Map<String, _HomeCareLotStock> _homeCareLots = {};
   final Map<String, _HomeCareCustomerOrderEntry> _homeCareCustomerOrders = {};
   // ロット発注履歴。{entryId: エントリ}。各エントリが lotKey を持つ。
@@ -284,6 +288,12 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
           ..clear()
           ..addAll(newProductLotOrders);
         _loading = false;
+        for (final e in _homeCareRemainingControllers.entries) {
+          e.value.text = '${homeCareLots[e.key]?.remaining ?? 0}';
+        }
+        for (final e in _newProductRemainingControllers.entries) {
+          e.value.text = '${newProductLots[e.key]?.remaining ?? 0}';
+        }
       });
       stopwatch.stop();
       debugPrint(
@@ -4487,6 +4497,198 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     );
   }
 
+  // ── 販売終了分のCSV保存と削除 ─────────────────────────────
+
+  Widget _buildArchiveBar(List<SpecialOrderItem> items) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ElevatedButton.icon(
+            onPressed: _archiveBusy || items.isEmpty
+                ? null
+                : () => _saveArchiveCsv(items),
+            icon: const Icon(Icons.download, size: 18),
+            label: Text('表示中の${items.length}件をCSVで保存'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _archiveBusy || _archivedCsv == null
+                ? null
+                : _deleteArchived,
+            style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: Text(
+              _archivedCsv == null
+                  ? '保存した分を削除'
+                  : '保存した${_archivedIds.length}件を削除',
+            ),
+          ),
+          Text(
+            '検索で絞ると、その分だけを保存できます。',
+            style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Map<String, String> get _storeNamesById => {
+    for (final store in _stores) store.id: store.name,
+  };
+
+  Future<void> _saveArchiveCsv(List<SpecialOrderItem> items) async {
+    final ids = items.map((i) => i.id).toSet();
+    setState(() => _archiveBusy = true);
+    try {
+      final doc = await AppSession.doc('special_orders').get();
+      final csv = buildSpecialOrderArchiveCsv(
+        doc.data() ?? <String, dynamic>{},
+        ids,
+        _storeNamesById,
+      );
+      final blob = html.Blob([
+        utf8.encode('\ufeff$csv'),
+      ], 'text/csv;charset=utf-8');
+      final url = html.Url.createObjectUrlFromBlob(blob);
+      final now = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      html.AnchorElement(href: url)
+        ..download =
+            '販売終了発注_${now.year}${two(now.month)}${two(now.day)}_'
+            '${two(now.hour)}${two(now.minute)}.csv'
+        ..click();
+      html.Url.revokeObjectUrl(url);
+      if (!mounted) return;
+      setState(() {
+        _archivedCsv = csv;
+        _archivedIds = ids;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('CSVを保存しました。中身を確認してから削除してください。')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('CSV保存失敗: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _archiveBusy = false);
+    }
+  }
+
+  Future<void> _deleteArchived() async {
+    final savedCsv = _archivedCsv;
+    if (savedCsv == null || !_canManageSpecialStock) return;
+    final ids = _archivedIds;
+    setState(() => _archiveBusy = true);
+    try {
+      final ref = AppSession.doc('special_orders');
+      final current = (await ref.get()).data() ?? <String, dynamic>{};
+      final plan = planSpecialOrderPurge(current, ids);
+      if (!mounted) return;
+      if (!await _confirmArchiveDelete(ids.length, plan)) return;
+
+      final storeNames = _storeNamesById;
+      final done = await FirebaseFirestore.instance.runTransaction<bool>((
+        tx,
+      ) async {
+        final latest = (await tx.get(ref)).data() ?? <String, dynamic>{};
+        // CSV保存の後に内容が変わっていたら、保存し直してもらう。
+        if (buildSpecialOrderArchiveCsv(latest, ids, storeNames) != savedCsv) {
+          return false;
+        }
+        tx.update(ref, {
+          for (final e in planSpecialOrderPurge(latest, ids).updates.entries)
+            e.key: e.value ?? FieldValue.delete(),
+        });
+        return true;
+      });
+      if (!mounted) return;
+      setState(() {
+        _archivedCsv = null;
+        _archivedIds = {};
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(done ? '削除しました' : 'CSVを保存した後に内容が変わっています。もう一度保存してください。'),
+          backgroundColor: done ? Colors.green : Colors.orange,
+        ),
+      );
+      if (done) await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('削除失敗: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _archiveBusy = false);
+    }
+  }
+
+  Future<bool> _confirmArchiveDelete(
+    int count,
+    SpecialOrderPurgePlan plan,
+  ) async {
+    final force = plan.warnings.isNotEmpty;
+    var checked = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(force ? '残っている分も削除しますか？' : '削除しますか？'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('CSVに保存した $count 件を削除します。元に戻せません。'),
+                for (final note in plan.notes) ...[
+                  const SizedBox(height: 8),
+                  Text(note),
+                ],
+                for (final warning in plan.warnings) ...[
+                  const SizedBox(height: 8),
+                  Text(warning, style: TextStyle(color: Colors.red.shade700)),
+                ],
+                if (force)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: checked,
+                    onChanged: (v) =>
+                        setDialogState(() => checked = v ?? false),
+                    title: const Text('CSVの中身と上の内容を確認しました'),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('戻る'),
+            ),
+            ElevatedButton(
+              onPressed: force && !checked
+                  ? null
+                  : () => Navigator.of(ctx).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.red,
+                foregroundColor: Colors.white,
+              ),
+              child: Text(force ? '強制削除する' : '削除する'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return confirmed == true;
+  }
+
   Widget _buildSpecialOrderList(
     List<SpecialOrderItem> visibleItems, {
     required bool homeCareMode,
@@ -4752,7 +4954,14 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
         );
       }
       if (widget.showExpiredOnly) {
-        return _buildSpecialOrderList(filteredItems, homeCareMode: false);
+        final list = _buildSpecialOrderList(filteredItems, homeCareMode: false);
+        if (!_canManageSpecialStock || _isRestricted) return list;
+        return Column(
+          children: [
+            _buildArchiveBar(filteredItems),
+            Expanded(child: list),
+          ],
+        );
       }
       return TabBarView(
         children: [
@@ -4780,12 +4989,16 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
               icon: const Icon(Icons.archive_outlined),
               tooltip: '販売終了ページ',
               onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        const SpecialOrderPage(showExpiredOnly: true),
-                  ),
-                );
+                Navigator.of(context)
+                    .push(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            const SpecialOrderPage(showExpiredOnly: true),
+                      ),
+                    )
+                    .then((_) {
+                      if (mounted) _load();
+                    });
               },
             ),
             IconButton(
