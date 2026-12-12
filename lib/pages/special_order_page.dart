@@ -6,12 +6,6 @@ part of '../main.dart';
 
 enum _MasterAddResult { added, alreadyExists, skipped }
 
-// 警告判定用のホームケアセットのグループ（代替可能な商品）。表示は各コード
-// 独立のまま、「追加発注が必要です」の判定だけをグループ合算の在庫数で行う。
-const _homeCareLotGroups = <({String label, List<String> codes})>[
-  (label: 'D(1641)・C(1642)', codes: ['1641', '1642']),
-];
-
 class SpecialOrderPage extends StatefulWidget {
   const SpecialOrderPage({super.key, this.showExpiredOnly = false});
 
@@ -318,41 +312,6 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
         ? _normalizeCode(item.code)
         : item.name.trim().toLowerCase();
     return base64Url.encode(utf8.encode(base)).replaceAll('=', '');
-  }
-
-  String _homeCareLotKeyForCode(String code) =>
-      base64Url.encode(utf8.encode(_normalizeCode(code))).replaceAll('=', '');
-
-  ({String label, List<String> codes})? _homeCareGroupForLotKey(String lotKey) {
-    for (final group in _homeCareLotGroups) {
-      if (group.codes.map(_homeCareLotKeyForCode).contains(lotKey)) {
-        return group;
-      }
-    }
-    return null;
-  }
-
-  // 警告判定用グループの合算値。stockCount は入荷済み累計から全顧客注文を
-  // 引いた需給残数で、マイナス分だけが不足。発注中が不足を賄えば警告しない。
-  ({String label, int stockCount, int orderedTotal})? _homeCareWarningGroupFor(
-    String lotKey,
-  ) {
-    final group = _homeCareGroupForLotKey(lotKey);
-    if (group == null) return null;
-    var stockCount = 0;
-    var orderedTotal = 0;
-    for (final key in group.codes.map(_homeCareLotKeyForCode)) {
-      stockCount +=
-          (_homeCareLots[key]?.remaining ?? 0) -
-          _homeCareDeliveredTotalForLot(key) -
-          _homeCarePendingTotalForLot(key);
-      orderedTotal += _homeCareOrderedLotQtyForLot(key);
-    }
-    return (
-      label: group.label,
-      stockCount: stockCount,
-      orderedTotal: orderedTotal,
-    );
   }
 
   _HomeCareLotStock _homeCareLotFor(SpecialOrderItem item) {
@@ -1944,6 +1903,100 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     }
   }
 
+  // 「入荷した」の押し間違いを戻す。発注を「発注中」に戻し、加算した数を差し引く。
+  // 二重に差し引かないよう、最新の状態を読み直してから更新する。
+  Future<void> _revertLotOrderArrival(
+    _LotOrderEntry entry, {
+    required String ordersField,
+    required String lotsField,
+  }) async {
+    if (!_canManageSpecialStock) return;
+    if (!entry.isArrived) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('入荷を取り消しますか？'),
+        content: Text(
+          '${entry.lotCount} ロット × ${entry.lotSize} 個 = ${entry.qty} 個\n\n'
+          'この発注を「発注中」に戻し、「入荷済み累計」から ${entry.qty} 個を差し引きます。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('戻る'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('入荷を取り消す'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      final ref = AppSession.doc('special_orders');
+      var newRemaining = 0;
+      final error = await FirebaseFirestore.instance.runTransaction<String?>((
+        tx,
+      ) async {
+        final data = (await tx.get(ref)).data() ?? <String, dynamic>{};
+        final order = (data[ordersField] as Map?)?[entry.id] as Map?;
+        if (order == null || order['status'] != 'arrived') {
+          return 'この発注はすでに変更されています。再読み込みしてください。';
+        }
+        final lot = (data[lotsField] as Map?)?[entry.lotKey] as Map?;
+        final remaining = inventoryIntValue(lot?['remaining']);
+        if (remaining < entry.qty) {
+          return '入荷済み累計（$remaining 個）が ${entry.qty} 個より少ないため取り消せません。';
+        }
+        newRemaining = remaining - entry.qty;
+        tx.update(ref, {
+          '$ordersField.${entry.id}.status': 'ordered',
+          '$ordersField.${entry.id}.arrivedAt': FieldValue.delete(),
+          '$ordersField.${entry.id}.arrivedBy': FieldValue.delete(),
+          '$lotsField.${entry.lotKey}.remaining': newRemaining,
+          '$lotsField.${entry.lotKey}.updatedAt': FieldValue.serverTimestamp(),
+        });
+        return null;
+      });
+      if (mounted) {
+        if (error == null) {
+          final reverted = entry.copyWith(status: 'ordered');
+          final text = '$newRemaining';
+          setState(() {
+            if (ordersField == 'homeCareLotOrders') {
+              _homeCareLotOrders[entry.id] = reverted;
+              _homeCareLots[entry.lotKey] = _homeCareLots[entry.lotKey]!
+                  .copyWith(remaining: newRemaining);
+              _homeCareRemainingControllers[entry.lotKey]?.text = text;
+            } else {
+              _newProductLotOrders[entry.id] = reverted;
+              _newProductLots[entry.lotKey] = _newProductLots[entry.lotKey]!
+                  .copyWith(remaining: newRemaining);
+              _newProductRemainingControllers[entry.lotKey]?.text = text;
+            }
+          });
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(error ?? '入荷を取り消し、「発注中」に戻しました'),
+            backgroundColor: error == null ? Colors.green : Colors.orange,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('入荷取消失敗: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
   Future<void> _markHomeCareLotOrderArrived(
     SpecialOrderItem item,
     _LotOrderEntry entry,
@@ -2005,6 +2058,8 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
           name: item.name,
           remaining: lot.remaining + entry.qty,
         );
+        _homeCareRemainingControllers[lot.key]?.text =
+            '${lot.remaining + entry.qty}';
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2233,6 +2288,8 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
           name: item.name,
           remaining: lot.remaining + entry.qty,
         );
+        _newProductRemainingControllers[lot.key]?.text =
+            '${lot.remaining + entry.qty}';
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -3528,59 +3585,36 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
   Widget _lotUnorderedShortageStat({
     required int demandBalance,
     required int orderedTotal,
-    ({String label, int stockCount, int orderedTotal})? warningGroup,
   }) {
     final shortage = max(0, -demandBalance);
     final uncovered = max(0, shortage - orderedTotal);
-    final judgeStock = warningGroup?.stockCount ?? demandBalance;
-    final judgeOrdered = warningGroup?.orderedTotal ?? orderedTotal;
-    final groupUncovered = max(0, -judgeStock - judgeOrdered);
-    if (groupUncovered > 0) {
+    if (uncovered > 0) {
       return _lotBigStat(
         '未発注不足',
-        '−${warningGroup == null ? uncovered : groupUncovered} 個',
+        '−$uncovered 個',
         valueColor: Colors.red.shade700,
-        note: warningGroup == null
-            ? '追加発注が必要です'
-            : '追加発注が必要です（${warningGroup.label} 合算）',
+        note: '追加発注が必要です',
       );
     }
     if (shortage == 0) return _lotBigStat('未発注不足', '0 個');
-    return _lotBigStat(
-      '未発注不足',
-      '0 個',
-      note: judgeStock >= 0
-          ? '${warningGroup?.label ?? ''} 合算で在庫あり'
-          : '発注済みで対応中',
-    );
+    return _lotBigStat('未発注不足', '0 個', note: '発注済みで対応中');
   }
 
   Widget _lotLegacyStockCountStat({
     required int stockCount,
     required int orderedTotal,
-    ({String label, int stockCount, int orderedTotal})? warningGroup,
   }) {
-    final judgeStock = warningGroup?.stockCount ?? stockCount;
-    final judgeOrdered = warningGroup?.orderedTotal ?? orderedTotal;
     final value = stockCount < 0 ? '−${stockCount.abs()} 個' : '$stockCount 個';
-    if (judgeStock < 0 && judgeStock + judgeOrdered < 0) {
+    if (stockCount + orderedTotal < 0) {
       return _lotBigStat(
         '在庫数',
         value,
         valueColor: Colors.red.shade700,
-        note: warningGroup == null
-            ? '追加発注が必要です'
-            : '追加発注が必要です（${warningGroup.label} 合算）',
+        note: '追加発注が必要です',
       );
     }
     if (stockCount >= 0) return _lotBigStat('在庫数', value);
-    return _lotBigStat(
-      '在庫数',
-      value,
-      note: judgeStock >= 0
-          ? '${warningGroup?.label ?? ''} 合算で在庫あり'
-          : '発注済みのため対応不要',
-    );
+    return _lotBigStat('在庫数', value, note: '発注済みのため対応不要');
   }
 
   // ── 新商品タブ：集計表示ボックス（顧客コード欄なし） ─────────────
@@ -3603,8 +3637,6 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     bool remainingIsCumulative = false,
     bool showUnorderedShortage = false,
     int orderedTotal = 0,
-    // 警告判定用グループの合算値。あれば赤字/黒字の判定だけこちらで行う。
-    ({String label, int stockCount, int orderedTotal})? warningGroup,
     // currentStock 系はホームケアでは廃止済み。null のとき現在在庫チップと
     // 「現在在庫」「納品済みにする数」の入力欄を表示しない。
     int? currentStock,
@@ -3702,13 +3734,11 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
                   _lotUnorderedShortageStat(
                     demandBalance: demandBalance,
                     orderedTotal: orderedTotal,
-                    warningGroup: warningGroup,
                   )
                 else
                   _lotLegacyStockCountStat(
                     stockCount: demandBalance,
                     orderedTotal: orderedTotal,
-                    warningGroup: warningGroup,
                   ),
               ],
             ),
@@ -3828,6 +3858,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     required List<_LotOrderEntry> lotOrders,
     required void Function(_LotOrderEntry) onMarkArrived,
     required void Function(_LotOrderEntry) onCancel,
+    required void Function(_LotOrderEntry) onRevertArrival,
   }) {
     // ロット発注セクション（ロットサイズ設定・発注・発注履歴）は
     // 管理者・統括管理者のみに表示する。一般メンバーには一切表示しない。
@@ -4019,12 +4050,26 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
                         ),
                         child: const Text('入荷した'),
                       ),
-                    ] else if (o.isArrived)
+                    ] else if (o.isArrived) ...[
+                      // 過去実績の一括登録分は累計への加算経路が違うため対象外。
+                      if (_canManageSpecialStock &&
+                          !o.arrivedBy.contains('過去実績の一括登録'))
+                        TextButton(
+                          onPressed: () => onRevertArrival(o),
+                          style: TextButton.styleFrom(
+                            foregroundColor: Colors.red,
+                            minimumSize: const Size(0, 34),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text('入荷を取消'),
+                        ),
+                      const SizedBox(width: 4),
                       Icon(
                         Icons.check_circle,
                         color: Colors.green.shade600,
                         size: 20,
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -4076,6 +4121,11 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
             o,
             field: 'newProductLotOrders',
             store: _newProductLotOrders,
+          ),
+          onRevertArrival: (o) => _revertLotOrderArrival(
+            o,
+            ordersField: 'newProductLotOrders',
+            lotsField: 'newProductLots',
           ),
         ),
       ],
@@ -4335,7 +4385,6 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
           remaining: lot.remaining,
           remainingIsCumulative: true,
           orderedTotal: _homeCareOrderedLotQtyForLot(lot.key),
-          warningGroup: _homeCareWarningGroupFor(lot.key),
           reservedStoreBreakdown: _reservedStoreBreakdownForHomeCareLot(
             lot.key,
           ),
@@ -4355,6 +4404,11 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
             o,
             field: 'homeCareLotOrders',
             store: _homeCareLotOrders,
+          ),
+          onRevertArrival: (o) => _revertLotOrderArrival(
+            o,
+            ordersField: 'homeCareLotOrders',
+            lotsField: 'homeCareLots',
           ),
         ),
       ],
