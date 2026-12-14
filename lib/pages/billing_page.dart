@@ -4221,14 +4221,12 @@ class _BillingPageState extends State<BillingPage> {
   }
 
   Future<void> _cancelInvoice(_BillingInvoiceSummary invoice) async {
-    final isManual =
-        invoice.billingMode == 'manual' ||
-        invoice.billingMode == 'manual_receipt_only' ||
-        invoice.isShuryoshuu;
+    final isManual = isManualBilling(invoice.billingMode);
+    final noun = invoice.billingMode == 'monthly_shuryoshuu' ? '領収書' : '請求書';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(isManual ? '任意請求書を削除しますか？' : '請求書を取り消しますか？'),
+        title: Text(isManual ? '任意請求書を削除しますか？' : '$nounを取り消しますか？'),
         content: Text(
           isManual
               ? '${invoice.invoiceNo} を削除扱いにします。発注明細への巻き戻しはありません。'
@@ -4268,7 +4266,7 @@ class _BillingPageState extends State<BillingPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(isManual ? '任意請求書を削除しました' : '請求書を取り消しました'),
+            content: Text(isManual ? '任意請求書を削除しました' : '$nounを取り消しました'),
             backgroundColor: Colors.green,
           ),
         );
@@ -6388,12 +6386,7 @@ class _BillingPageState extends State<BillingPage> {
                               ? null
                               : () => _cancelInvoice(invoice),
                           child: Text(
-                            invoice.billingMode == 'manual' ||
-                                    invoice.billingMode ==
-                                        'manual_receipt_only' ||
-                                    invoice.isShuryoshuu
-                                ? '削除'
-                                : '取消',
+                            isManualBilling(invoice.billingMode) ? '削除' : '取消',
                           ),
                         ),
                       ],
@@ -7211,9 +7204,10 @@ class _BillingInvoiceSummary {
   String get billingItemTypesText =>
       billingItemTypes.isEmpty ? '商品・テスター・備品' : billingItemTypes.join('・');
 
-  bool get isShuryoshuu =>
-      billingMode == 'manual_shuryoshuu_only' ||
-      completionDocumentKind == 'shuryoshuu';
+  bool get isShuryoshuu => isShuryoshuuBilling(
+    billingMode: billingMode,
+    completionDocumentKind: completionDocumentKind,
+  );
 
   bool get isCompleted => caseStatus == 'completed' || receiptId.isNotEmpty;
 

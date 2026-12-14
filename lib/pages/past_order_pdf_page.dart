@@ -647,7 +647,12 @@ class _PastOrderPdfPageState extends State<PastOrderPdfPage> {
     QueryDocumentSnapshot<Map<String, dynamic>> batch,
   ) async {
     final data = batch.data();
-    final items = _batchItems(data);
+    final viewableIds = _viewablePastOrderStores().keys.toSet();
+    final items = _batchItems(data)
+        .where(
+          (item) => viewableIds.contains((item['storeId'] ?? '').toString()),
+        )
+        .toList();
     if (items.isEmpty) {
       throw Exception('閲覧できる店舗の明細がこの発注表にありません');
     }

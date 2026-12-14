@@ -597,7 +597,5 @@ class _BillingArchiveEntry {
   bool get isCanceled => status == 'canceled';
   bool get hasShuryoshuu => summary.isShuryoshuu;
   bool get hasReceipt => summary.receiptId.isNotEmpty && !summary.isShuryoshuu;
-  bool get hasInvoice =>
-      summary.billingMode != 'manual_receipt_only' &&
-      summary.billingMode != 'manual_shuryoshuu_only';
+  bool get hasInvoice => !isDirectIssueBilling(summary.billingMode);
 }

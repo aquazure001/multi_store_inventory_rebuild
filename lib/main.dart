@@ -20,6 +20,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import 'core/billing_kind.dart';
 import 'core/pdf_file_name.dart';
 import 'firebase_options.dart';
 
