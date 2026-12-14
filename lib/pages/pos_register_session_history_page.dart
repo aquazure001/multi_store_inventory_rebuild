@@ -260,12 +260,11 @@ class _PosRegisterSessionHistoryPageState
   Future<void> _exportPdf() async {
     try {
       final pdfBytes = await _createHistoryPdf();
-      final fileName =
-          'レジ開閉店履歴_'
-          '${_startDate.year}${_startDate.month.toString().padLeft(2, '0')}${_startDate.day.toString().padLeft(2, '0')}'
-          '-'
-          '${_endDate.year}${_endDate.month.toString().padLeft(2, '0')}${_endDate.day.toString().padLeft(2, '0')}'
-          '.pdf';
+      final fileName = buildPdfFileName(
+        documentType: 'レジ開店・閉店履歴',
+        storeName: _selectedStore?.name ?? pdfAllStoresLabel,
+        periodEnd: _endDate,
+      );
       await Printing.sharePdf(bytes: pdfBytes, filename: fileName);
     } catch (e) {
       if (mounted) {

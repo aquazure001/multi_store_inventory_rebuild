@@ -241,12 +241,11 @@ class _PosSummaryPageState extends State<PosSummaryPage> {
   Future<void> _exportPdf() async {
     try {
       final pdfBytes = await _createSummaryPdf();
-      final fileName =
-          'レジ実績集計_'
-          '${_startDate.year}${_startDate.month.toString().padLeft(2, '0')}${_startDate.day.toString().padLeft(2, '0')}'
-          '-'
-          '${_endDate.year}${_endDate.month.toString().padLeft(2, '0')}${_endDate.day.toString().padLeft(2, '0')}'
-          '.pdf';
+      final fileName = buildPdfFileName(
+        documentType: 'レジ実績集計',
+        storeName: _selectedStore?.name ?? pdfAllStoresLabel,
+        periodEnd: _endDate,
+      );
       await Printing.sharePdf(bytes: pdfBytes, filename: fileName);
     } catch (e) {
       if (mounted) {

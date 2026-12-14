@@ -20,6 +20,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
+import 'core/pdf_file_name.dart';
 import 'firebase_options.dart';
 
 part 'app_root.dart';
@@ -60,6 +61,7 @@ part 'core/master_data_cache.dart';
 part 'core/delivered_archive.dart';
 part 'core/item_type_utils.dart';
 part 'core/value_utils.dart';
+part 'core/saved_billing_pdf_name.dart';
 
 const String _appVersion = '1.3.7';
 

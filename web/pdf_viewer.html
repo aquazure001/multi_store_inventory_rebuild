@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: flex;
+      flex-direction: column;
+      font-family: sans-serif;
+      color: #444;
+      background: #fff;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      border-bottom: 1px solid #ddd;
+    }
+    #name { flex: 1 1 220px; font-weight: bold; word-break: break-all; }
+    .button {
+      padding: 10px 20px;
+      border: 1px solid #5e35b1;
+      border-radius: 6px;
+      font-size: 15px;
+      color: #5e35b1;
+      background: #fff;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    #save { color: #fff; background: #5e35b1; }
+    iframe { flex: 1; width: 100%; border: 0; }
+    #message { padding: 24px; text-align: center; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header hidden>
+    <span id="name"></span>
+    <a id="save" class="button">保存</a>
+    <button id="print" class="button" type="button" hidden>印刷</button>
+    <a id="open" class="button" target="_blank" hidden>表示・印刷</a>
+  </header>
+  <p id="message">PDFを準備しています…</p>
+  <iframe id="preview" title="PDFプレビュー" hidden></iframe>
+  <script>
+    (async () => {
+      const params = new URLSearchParams(location.hash.slice(1));
+      const source = params.get('url') || '';
+      const name = params.get('name') || 'document.pdf';
+      const $ = (id) => document.getElementById(id);
+      let url;
+      try {
+        // このサイトが作ったblob URL以外は開かない。
+        if (!source.startsWith('blob:' + location.origin + '/')) throw new Error();
+        // 呼び出し元がURLを破棄しても使えるよう、このタブ用に持ち直す。
+        const blob = await (await fetch(source)).blob();
+        url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+      } catch (_) {
+        $('message').textContent =
+          'PDFを表示できません。このタブを閉じて、アプリからもう一度開いてください。';
+        return;
+      }
+
+      document.title = name;
+      $('name').textContent = name;
+      $('save').href = url;
+      $('save').download = name;
+      $('open').href = url;
+      document.querySelector('header').hidden = false;
+
+      // スマホ・タブレットはページ内にPDFを正しく表示できないため、ボタンで開く。
+      const inline = navigator.pdfViewerEnabled !== false &&
+        !/Android|iPhone|iPad|iPod/.test(navigator.userAgent) &&
+        !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+      if (!inline) {
+        $('open').hidden = false;
+        $('message').textContent = '「保存」または「表示・印刷」を押してください。';
+        return;
+      }
+
+      const frame = $('preview');
+      // ビューア側の保存ボタンはファイル名を指定できないので隠す。
+      frame.src = url + '#toolbar=0';
+      frame.hidden = false;
+      $('message').hidden = true;
+      $('print').hidden = false;
+
+      const print = () => {
+        try {
+          frame.contentWindow.focus();
+          frame.contentWindow.print();
+        } catch (_) {
+          window.open(url, '_blank');
+        }
+      };
+      $('print').addEventListener('click', print);
+      window.addEventListener('keydown', (event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'p') {
+          event.preventDefault();
+          print();
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

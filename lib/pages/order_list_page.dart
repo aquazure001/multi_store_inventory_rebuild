@@ -1132,7 +1132,11 @@ class _OrderListPageState extends State<OrderListPage> {
         ),
       );
 
-      const fileName = '発注済みリスト_店舗別.pdf';
+      final fileName = buildPdfFileName(
+        documentType: '発注表',
+        storeName: pdfStoreLabel(pdfEntries.map((e) => e.store.name)),
+        issuedAt: DateTime.now(),
+      );
       final pdfBytes = await doc.save();
       if (!context.mounted) return;
       await _recordAndSharePdf(
@@ -1288,7 +1292,11 @@ class _OrderListPageState extends State<OrderListPage> {
         ),
       );
 
-      const fileName = '発注済みリスト_商品別.pdf';
+      final fileName = buildPdfFileName(
+        documentType: '発注表',
+        storeName: pdfStoreLabel(pdfEntries.map((e) => e.store.name)),
+        issuedAt: DateTime.now(),
+      );
       final pdfBytes = await doc.save();
       if (!context.mounted) return;
       await _recordAndSharePdf(

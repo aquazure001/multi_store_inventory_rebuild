@@ -73,7 +73,7 @@ class _PastOrderPdfPageState extends State<PastOrderPdfPage> {
     if (_isPdfWindowOpen(win)) {
       final blob = html.Blob([bytes], 'application/pdf');
       final url = html.Url.createObjectUrlFromBlob(blob);
-      win!.location.href = url;
+      win!.location.href = pdfViewerPageUrl(url, filename);
       Future<void>.delayed(
         const Duration(minutes: 2),
         () => html.Url.revokeObjectUrl(url),
@@ -453,12 +453,23 @@ class _PastOrderPdfPageState extends State<PastOrderPdfPage> {
     }
   }
 
+  // 発注表は対象期間がないため、発注確定日の年月を使う。
+  String _orderSheetFileName(
+    Map<String, dynamic> data,
+    List<Map<String, dynamic>> items,
+  ) => buildPdfFileName(
+    documentType: '発注表',
+    storeName: pdfStoreLabel(
+      items.map((item) => (item['storeName'] ?? '').toString()),
+    ),
+    issuedAt: _batchDate(data),
+  );
+
   Future<void> _openSavedPdf(
     QueryDocumentSnapshot<Map<String, dynamic>> batch,
   ) async {
     final data = batch.data();
     var raw = (data['pdfBase64'] ?? '').toString();
-    var savedName = (data['pdfFileName'] ?? '').toString();
 
     if (raw.isEmpty && data['hasSavedPdf'] == true) {
       try {
@@ -473,9 +484,6 @@ class _PastOrderPdfPageState extends State<PastOrderPdfPage> {
             );
         final pdfData = pdfDoc.data() ?? <String, dynamic>{};
         raw = (pdfData['pdfBase64'] ?? '').toString();
-        if (savedName.isEmpty) {
-          savedName = (pdfData['pdfFileName'] ?? '').toString();
-        }
       } catch (_) {
         // 保存PDFが読めなくても、下で明細から再作成して開く。
         raw = '';
@@ -499,12 +507,9 @@ class _PastOrderPdfPageState extends State<PastOrderPdfPage> {
       return;
     }
     try {
-      final d = _batchDate(data);
-      final fallbackName =
-          '保存済み発注表_${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}.pdf';
       await _sharePdf(
         bytes: bytes,
-        filename: savedName.isEmpty ? fallbackName : savedName,
+        filename: _orderSheetFileName(data, _batchItems(data)),
       );
     } catch (e) {
       if (!mounted) return;
@@ -632,11 +637,9 @@ class _PastOrderPdfPageState extends State<PastOrderPdfPage> {
       ),
     );
 
-    final d = _batchDate(data);
     await _sharePdf(
       bytes: await doc.save(),
-      filename:
-          '過去の発注表_${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}_店舗別.pdf',
+      filename: _orderSheetFileName(data, items),
     );
   }
 
@@ -783,11 +786,9 @@ class _PastOrderPdfPageState extends State<PastOrderPdfPage> {
       ),
     );
 
-    final d = _batchDate(data);
     await _sharePdf(
       bytes: await doc.save(),
-      filename:
-          '過去の発注表_${d.year}${d.month.toString().padLeft(2, '0')}${d.day.toString().padLeft(2, '0')}_商品別.pdf',
+      filename: _orderSheetFileName(data, items),
     );
   }
 

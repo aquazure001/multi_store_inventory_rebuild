@@ -1,3 +1,7 @@
+// アプリ本体が dart:html を使うため、ブラウザでのみ実行できる。
+@TestOn('browser')
+library;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:multi_store_inventory_rebuild/main.dart';
 

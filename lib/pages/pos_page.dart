@@ -541,6 +541,11 @@ class _PosPageState extends State<PosPage> {
         invoiceNumber: _invoiceNumberController.text.trim(),
         stockTexts: stockTexts,
       );
+      final pdfFileName = buildPdfFileName(
+        documentType: 'レシート',
+        storeName: store.name,
+        issuedAt: now,
+      );
       await AppSession.posReceiptPdfs.doc(saleRef.id).set({
         'saleId': saleRef.id,
         'soldAtLocal': now.toIso8601String(),
@@ -548,12 +553,9 @@ class _PosPageState extends State<PosPage> {
         'storeName': store.name,
         'itemCount': cartSnapshot.length,
         'pdfBase64': base64Encode(pdfBytes),
-        'pdfFileName': 'レシート_${saleRef.id}.pdf',
+        'pdfFileName': pdfFileName,
       });
-      await Printing.sharePdf(
-        bytes: pdfBytes,
-        filename: 'レシート_${saleRef.id}.pdf',
-      );
+      await Printing.sharePdf(bytes: pdfBytes, filename: pdfFileName);
 
       setState(() {
         _cart.clear();
@@ -1899,7 +1901,11 @@ class _PosHistoryPageState extends State<PosHistoryPage> {
         return;
       }
       final bytes = base64Decode(raw);
-      final name = (data['pdfFileName'] ?? 'レシート_$saleId.pdf').toString();
+      final name = buildPdfFileName(
+        documentType: 'レシート',
+        storeName: (data['storeName'] ?? '').toString(),
+        issuedAt: DateTime.tryParse((data['soldAtLocal'] ?? '').toString()),
+      );
       await Printing.sharePdf(bytes: bytes, filename: name);
     } catch (e) {
       _showSnack('レシート印刷失敗: $e', Colors.red);

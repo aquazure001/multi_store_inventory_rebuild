@@ -1567,6 +1567,11 @@ class _BillingPageState extends State<BillingPage> {
         repaymentOnly: repaymentOnly,
       );
       await invoiceRef.set(invoiceData);
+      final pdfFileName = buildPdfFileName(
+        documentType: '請求書',
+        storeName: storeName,
+        periodEnd: _selectedMonth,
+      );
       await AppSession.billingInvoicePdfs.doc(invoiceRef.id).set({
         'invoiceId': invoiceRef.id,
         'invoiceNo': invoiceNo,
@@ -1579,14 +1584,9 @@ class _BillingPageState extends State<BillingPage> {
         'createdByUid': AppSession.uid,
         'createdByEmail': AppSession.email,
         'pdfBase64': base64Encode(pdfBytes),
-        'pdfFileName':
-            '請求書_${_monthKey(_selectedMonth)}_${storeName}_$invoiceNo.pdf',
+        'pdfFileName': pdfFileName,
       });
-      await _openBillingPdfBytes(
-        bytes: pdfBytes,
-        filename:
-            '請求書_${_monthKey(_selectedMonth)}_${storeName}_$invoiceNo.pdf',
-      );
+      await _openBillingPdfBytes(bytes: pdfBytes, filename: pdfFileName);
       unawaited(_load());
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1763,6 +1763,11 @@ class _BillingPageState extends State<BillingPage> {
         'items': itemsMap,
         'hasSavedPdf': true,
       });
+      final pdfFileName = buildPdfFileName(
+        documentType: '領収書',
+        storeName: storeName,
+        periodEnd: _selectedMonth,
+      );
       await AppSession.billingReceiptPdfs.doc(receiptRef.id).set({
         'receiptId': receiptRef.id,
         'invoiceId': '',
@@ -1780,8 +1785,7 @@ class _BillingPageState extends State<BillingPage> {
         'createdByUid': AppSession.uid,
         'createdByEmail': AppSession.email,
         'pdfBase64': base64Encode(pdfBytes),
-        'pdfFileName':
-            '領収書_${_monthKey(_selectedMonth)}_${storeName}_$receiptNo.pdf',
+        'pdfFileName': pdfFileName,
       });
       final summaryRef = AppSession.billingInvoices.doc();
       await summaryRef.set({
@@ -1818,11 +1822,7 @@ class _BillingPageState extends State<BillingPage> {
         'receiptId': receiptRef.id,
         'hasSavedPdf': true,
       });
-      await _openBillingPdfBytes(
-        bytes: pdfBytes,
-        filename:
-            '領収書_${_monthKey(_selectedMonth)}_${storeName}_$receiptNo.pdf',
-      );
+      await _openBillingPdfBytes(bytes: pdfBytes, filename: pdfFileName);
       unawaited(_load());
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1965,7 +1965,7 @@ class _BillingPageState extends State<BillingPage> {
     if (_isPdfWindowOpen(win)) {
       final blob = html.Blob([Uint8List.fromList(bytes)], 'application/pdf');
       final url = html.Url.createObjectUrlFromBlob(blob);
-      win!.location.href = url;
+      win!.location.href = pdfViewerPageUrl(url, safeFileName);
       // 新しいタブがPDFを読み込み終えるまでURLを有効にしておく。
       Future<void>.delayed(
         const Duration(minutes: 2),
@@ -2007,7 +2007,8 @@ class _BillingPageState extends State<BillingPage> {
     await _openSavedBillingPdf(
       collection: AppSession.billingInvoicePdfs,
       docId: invoice.id,
-      fallbackFileName: '請求書_${invoice.invoiceNo}.pdf',
+      invoice: invoice,
+      isCompletion: false,
       emptyMessage: '保存済み請求書PDFがありません',
     );
   }
@@ -2070,11 +2071,14 @@ class _BillingPageState extends State<BillingPage> {
             : <String, dynamic>{},
       );
       final savedPdfRef = AppSession.billingInvoicePdfs.doc(invoice.id);
-      final savedPdf = await _getBillingDoc(savedPdfRef);
-      final savedName = (savedPdf.data()?['pdfFileName'] ?? '').toString();
-      final fileName = savedName.isEmpty
-          ? '請求書_${invoice.invoiceNo}.pdf'
-          : savedName;
+      final fileName = buildPdfFileName(
+        documentType: '請求書',
+        storeName: invoice.storeName,
+        periodEnd: pdfBillingMonth(
+          (data['billingMonth'] ?? invoice.billingMonth).toString(),
+        ),
+        issuedAt: _dateFromLocalField(data, 'pdfDateLocal', invoice.createdAt),
+      );
       final pdfBytes = await _buildBillingPdf(
         kind: _BillingPdfKind.invoice,
         assets: await _loadPdfAssets(),
@@ -2125,7 +2129,8 @@ class _BillingPageState extends State<BillingPage> {
     await _openSavedBillingPdf(
       collection: AppSession.billingReceiptPdfs,
       docId: invoice.receiptId,
-      fallbackFileName: '${label}_${invoice.invoiceNo}.pdf',
+      invoice: invoice,
+      isCompletion: true,
       emptyMessage: '保存済み${label}PDFがありません',
     );
   }
@@ -2133,7 +2138,8 @@ class _BillingPageState extends State<BillingPage> {
   Future<void> _openSavedBillingPdf({
     required CollectionReference<Map<String, dynamic>> collection,
     required String docId,
-    required String fallbackFileName,
+    required _BillingInvoiceSummary invoice,
+    required bool isCompletion,
     required String emptyMessage,
   }) async {
     _reservePdfWindow();
@@ -2148,10 +2154,13 @@ class _BillingPageState extends State<BillingPage> {
         );
         return;
       }
-      final fileName = (data['pdfFileName'] ?? '').toString();
       await _openBillingPdfBytes(
         bytes: base64Decode(raw),
-        filename: fileName.isEmpty ? fallbackFileName : fileName,
+        filename: await _savedBillingPdfName(
+          invoice: invoice,
+          saved: data,
+          isCompletion: isCompletion,
+        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -2387,6 +2396,12 @@ class _BillingPageState extends State<BillingPage> {
         'hasSavedPdf': true,
       };
       final receiptPdfRef = AppSession.billingReceiptPdfs.doc(receiptRef.id);
+      final pdfFileName = buildPdfFileName(
+        documentType: documentLabel,
+        storeName: invoice.storeName,
+        periodEnd: pdfBillingMonth(invoice.billingMonth),
+        issuedAt: issuedAt,
+      );
       final receiptPdfData = <String, dynamic>{
         'receiptId': receiptRef.id,
         'invoiceId': invoice.id,
@@ -2404,7 +2419,7 @@ class _BillingPageState extends State<BillingPage> {
         'createdByEmail': AppSession.email,
         'documentKind': documentKind,
         'pdfBase64': base64Encode(pdfBytes),
-        'pdfFileName': '${documentLabel}_${invoice.invoiceNo}.pdf',
+        'pdfFileName': pdfFileName,
       };
       final invoiceUpdate = <String, dynamic>{
         'receiptId': receiptRef.id,
@@ -2445,10 +2460,7 @@ class _BillingPageState extends State<BillingPage> {
         transaction.update(invoiceRef, invoiceUpdate);
         transaction.set(auditRef, auditData);
       });
-      await _openBillingPdfBytes(
-        bytes: pdfBytes,
-        filename: '${documentLabel}_${invoice.invoiceNo}.pdf',
-      );
+      await _openBillingPdfBytes(bytes: pdfBytes, filename: pdfFileName);
       unawaited(_load());
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -4976,8 +4988,14 @@ class _BillingPageState extends State<BillingPage> {
       );
       final dueText = _dateText(dueDate);
       final editedAt = DateTime.now();
-      final editedPdfFileName =
-          '請求書_${invoice.invoiceNo}_編集済_${editedAt.millisecondsSinceEpoch}.pdf';
+      final editedPdfFileName = buildPdfFileName(
+        documentType: '請求書',
+        storeName: storeName,
+        periodEnd: pdfBillingMonth(
+          (data['billingMonth'] ?? invoice.billingMonth).toString(),
+        ),
+        issuedAt: issuedAt,
+      );
       final recipient = input.recipient;
       final assets = await _loadPdfAssets();
       final pdfBytes = await _buildBillingPdf(
@@ -5131,6 +5149,14 @@ class _BillingPageState extends State<BillingPage> {
         lines: editedLines,
       );
       final totals = _totalsForLines(editedLines);
+      final pdfFileName = buildPdfFileName(
+        documentType: label,
+        storeName: storeName,
+        periodEnd: pdfBillingMonth(
+          (data['billingMonth'] ?? invoice.billingMonth).toString(),
+        ),
+        issuedAt: issuedAt,
+      );
       final updateData = {
         'items': editedLines
             .map((line) => line.toInvoiceMap(line.unitPrice))
@@ -5163,7 +5189,7 @@ class _BillingPageState extends State<BillingPage> {
         'updatedAtLocal': DateTime.now().toIso8601String(),
         'updatedBy': AppSession.nickname,
         'pdfBase64': base64Encode(pdfBytes),
-        'pdfFileName': '${label}_${invoice.invoiceNo}_編集済.pdf',
+        'pdfFileName': pdfFileName,
       }, SetOptions(merge: true));
       if (invoice.billingMode == 'manual_receipt_only' ||
           invoice.isShuryoshuu) {
@@ -5171,10 +5197,7 @@ class _BillingPageState extends State<BillingPage> {
             .doc(invoice.id)
             .set(updateData, SetOptions(merge: true));
       }
-      await _openBillingPdfBytes(
-        bytes: pdfBytes,
-        filename: '${label}_${invoice.invoiceNo}_編集済.pdf',
-      );
+      await _openBillingPdfBytes(bytes: pdfBytes, filename: pdfFileName);
       unawaited(_load());
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -5778,6 +5801,12 @@ class _BillingPageState extends State<BillingPage> {
             .toList(),
         'hasSavedPdf': true,
       });
+      final pdfFileName = buildPdfFileName(
+        documentType: '請求書',
+        storeName: storeName,
+        periodEnd: billingMonth,
+        issuedAt: issuedAt,
+      );
       await AppSession.billingInvoicePdfs.doc(invoiceRef.id).set({
         'invoiceId': invoiceRef.id,
         'invoiceNo': invoiceNo,
@@ -5790,12 +5819,9 @@ class _BillingPageState extends State<BillingPage> {
         'createdByUid': AppSession.uid,
         'createdByEmail': AppSession.email,
         'pdfBase64': base64Encode(pdfBytes),
-        'pdfFileName': '任意請求書_${storeName}_$invoiceNo.pdf',
+        'pdfFileName': pdfFileName,
       });
-      await _openBillingPdfBytes(
-        bytes: pdfBytes,
-        filename: '任意請求書_${storeName}_$invoiceNo.pdf',
-      );
+      await _openBillingPdfBytes(bytes: pdfBytes, filename: pdfFileName);
       unawaited(_load());
     } catch (e) {
       if (mounted) {
@@ -6152,6 +6178,12 @@ class _BillingPageState extends State<BillingPage> {
             .toList(),
         'hasSavedPdf': true,
       });
+      final pdfFileName = buildPdfFileName(
+        documentType: isShuryoshuu ? '領収書' : '受領書',
+        storeName: storeName,
+        periodEnd: billingMonth,
+        issuedAt: issuedAt,
+      );
       await AppSession.billingReceiptPdfs.doc(receiptRef.id).set({
         'receiptId': receiptRef.id,
         'invoiceId': '',
@@ -6170,7 +6202,7 @@ class _BillingPageState extends State<BillingPage> {
         'createdByUid': AppSession.uid,
         'createdByEmail': AppSession.email,
         'pdfBase64': base64Encode(pdfBytes),
-        'pdfFileName': '${docLabel}_${storeName}_$receiptNo.pdf',
+        'pdfFileName': pdfFileName,
       });
       final summaryRef = AppSession.billingInvoices.doc();
       await summaryRef.set({
@@ -6214,10 +6246,7 @@ class _BillingPageState extends State<BillingPage> {
         'receiptId': receiptRef.id,
         'hasSavedPdf': true,
       });
-      await _openBillingPdfBytes(
-        bytes: pdfBytes,
-        filename: '${docLabel}_${storeName}_$receiptNo.pdf',
-      );
+      await _openBillingPdfBytes(bytes: pdfBytes, filename: pdfFileName);
       unawaited(_load());
     } catch (e) {
       if (mounted) {

@@ -244,7 +244,7 @@ class _BillingArchivePageState extends State<BillingArchivePage> {
     if (_isPdfWindowOpen(win)) {
       final blob = html.Blob([bytes], 'application/pdf');
       final url = html.Url.createObjectUrlFromBlob(blob);
-      win!.location.href = url;
+      win!.location.href = pdfViewerPageUrl(url, safeFileName);
       Future<void>.delayed(
         const Duration(minutes: 2),
         () => html.Url.revokeObjectUrl(url),
@@ -269,7 +269,8 @@ class _BillingArchivePageState extends State<BillingArchivePage> {
   Future<void> _openSavedPdf({
     required CollectionReference<Map<String, dynamic>> collection,
     required String docId,
-    required String fallbackFileName,
+    required _BillingInvoiceSummary invoice,
+    required bool isCompletion,
   }) async {
     if (_pdfBusy) return;
     _reservePdfWindow();
@@ -282,10 +283,13 @@ class _BillingArchivePageState extends State<BillingArchivePage> {
       final data = doc.data() ?? <String, dynamic>{};
       final raw = (data['pdfBase64'] ?? '').toString();
       if (raw.isEmpty) throw Exception('保存済みPDFがありません');
-      final savedName = (data['pdfFileName'] ?? '').toString();
       await _showPdfBytes(
         bytes: base64Decode(raw),
-        filename: savedName.isEmpty ? fallbackFileName : savedName,
+        filename: await _savedBillingPdfName(
+          invoice: invoice,
+          saved: data,
+          isCompletion: isCompletion,
+        ),
       );
     } catch (e) {
       if (mounted) {
@@ -462,7 +466,8 @@ class _BillingArchivePageState extends State<BillingArchivePage> {
                         : () => _openSavedPdf(
                             collection: AppSession.billingInvoicePdfs,
                             docId: invoice.id,
-                            fallbackFileName: '請求書_${invoice.invoiceNo}.pdf',
+                            invoice: invoice,
+                            isCompletion: false,
                           ),
                     icon: const Icon(Icons.picture_as_pdf_outlined),
                     label: const Text('請求書'),
@@ -474,7 +479,8 @@ class _BillingArchivePageState extends State<BillingArchivePage> {
                         : () => _openSavedPdf(
                             collection: AppSession.billingReceiptPdfs,
                             docId: invoice.receiptId,
-                            fallbackFileName: '受領書_${invoice.invoiceNo}.pdf',
+                            invoice: invoice,
+                            isCompletion: true,
                           ),
                     icon: const Icon(Icons.description_outlined),
                     label: const Text('受領書'),
@@ -486,7 +492,8 @@ class _BillingArchivePageState extends State<BillingArchivePage> {
                         : () => _openSavedPdf(
                             collection: AppSession.billingReceiptPdfs,
                             docId: invoice.receiptId,
-                            fallbackFileName: '領収書_${invoice.invoiceNo}.pdf',
+                            invoice: invoice,
+                            isCompletion: true,
                           ),
                     icon: const Icon(Icons.receipt_long_outlined),
                     label: const Text('領収書'),
