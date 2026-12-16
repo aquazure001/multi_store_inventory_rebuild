@@ -212,6 +212,22 @@ test('招待コードがないと参加できない', async () => {
   await assertSucceeds(join('x', 'o1', CODE));
 });
 
+test('参加するときに所属店舗を自分で指定できない', async () => {
+  await seedInvites();
+  const db = as('x');
+  const withStores = () => {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'org_joins/x'), { code: CODE });
+    batch.set(doc(db, 'users/x'), { orgId: 'o1', role: 'member', storeIds: ['s1'] });
+    return batch.commit();
+  };
+  await assertFails(withStores());
+  // 無所属のうちに仕込んでから参加することもできない。
+  await assertSucceeds(setDoc(doc(db, 'users/x'), { orgId: '', role: 'member', storeIds: ['s1'] }));
+  await assertSucceeds(setDoc(doc(db, 'org_joins/x'), { code: CODE }));
+  await assertFails(updateDoc(doc(db, 'users/x'), { orgId: 'o1' }));
+});
+
 test('脱退した人は有効なコードで戻れる', async () => {
   await seedInvites();
   await assertSucceeds(join('x', 'o1', CODE));

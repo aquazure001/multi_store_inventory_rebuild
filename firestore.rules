@@ -225,7 +225,9 @@ service cloud.firestore {
     function canEnterOrg(orgId, role) {
       return orgId == '' ||
         (exists(/databases/$(database)/documents/orgs/$(orgId)) &&
-          ((role == 'member' && hasInvite(orgId)) ||
+          ((role == 'member' && hasInvite(orgId) &&
+              // 所属店舗（閲覧範囲）は、参加後に管理者だけが設定する。
+              request.resource.data.get('storeIds', []).size() == 0) ||
             (role == 'admin' &&
               get(/databases/$(database)/documents/orgs/$(orgId))
                 .data.get('createdBy', '') == request.auth.uid)));
