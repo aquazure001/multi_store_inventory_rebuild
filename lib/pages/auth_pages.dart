@@ -658,27 +658,17 @@ class _OrgSetupPageState extends State<OrgSetupPage> {
     });
     try {
       final fs = FirebaseFirestore.instance;
-      // まず orgId で直接検索、なければ inviteCode フィールドで検索
-      DocumentSnapshot<Map<String, dynamic>>? orgDoc;
-      String? resolvedOrgId;
-      final direct = await fs.collection('orgs').doc(code).get();
-      if (direct.exists) {
-        orgDoc = direct;
-        resolvedOrgId = code;
-      } else {
-        final snap = await fs
-            .collection('orgs')
-            .where('inviteCode', isEqualTo: code)
-            .limit(1)
-            .get();
-        if (snap.docs.isNotEmpty) {
-          orgDoc = snap.docs.first;
-          resolvedOrgId = snap.docs.first.id;
-        }
-      }
-      if (orgDoc == null || resolvedOrgId == null) {
+      // 参加できるのは招待コードだけ（組織IDでは参加できない）。
+      final invite = code.contains('/')
+          ? null
+          : await fs.collection('org_invites').doc(code).get();
+      final resolvedOrgId = invite?.data()?['orgId']?.toString() ?? '';
+      final orgDoc = resolvedOrgId.isEmpty
+          ? null
+          : await fs.collection('orgs').doc(resolvedOrgId).get();
+      if (orgDoc == null || !orgDoc.exists) {
         setState(() {
-          _error = '組織が見つかりません';
+          _error = '招待コードが正しくありません';
           _loading = false;
         });
         return;
@@ -695,13 +685,18 @@ class _OrgSetupPageState extends State<OrgSetupPage> {
         });
         return;
       }
-      await fs.collection('users').doc(AppSession.uid).set({
+      // 入力したコードは本人の org_joins に書き、ルール側で照合する
+      // （users は他の利用者も読めるので、コードを置かない）。
+      final batch = fs.batch();
+      batch.set(fs.collection('org_joins').doc(AppSession.uid), {'code': code});
+      batch.set(fs.collection('users').doc(AppSession.uid), {
         'email': AppSession.email,
         'orgId': resolvedOrgId,
         'role': 'member',
         'nickname': nickname,
         'createdAt': FieldValue.serverTimestamp(),
       });
+      await batch.commit();
       AppSession.orgId = resolvedOrgId;
       AppSession.role = 'member';
       AppSession.nickname = nickname;
@@ -775,7 +770,7 @@ class _OrgSetupPageState extends State<OrgSetupPage> {
       }
       if (orgId == null) {
         setState(() {
-          _error = 'あなたのアカウントに対応する既存データが見つかりませんでした。\n組織コードを入力して参加してください。';
+          _error = 'あなたのアカウントに対応する既存データが見つかりませんでした。\n招待コードを入力して参加してください。';
           _loading = false;
         });
         return;
@@ -1020,7 +1015,7 @@ class _OrgSetupPageState extends State<OrgSetupPage> {
           TextField(
             controller: _orgCodeCtrl,
             decoration: const InputDecoration(
-              labelText: '組織コード（参加用）',
+              labelText: '組織ID',
               helperText: '英小文字・数字・_のみ。例: myshop\n※既存データを引き継ぐ場合は legacy と入力',
               helperMaxLines: 2,
               border: OutlineInputBorder(),
@@ -1091,7 +1086,7 @@ class _OrgSetupPageState extends State<OrgSetupPage> {
           TextField(
             controller: _joinCodeCtrl,
             decoration: const InputDecoration(
-              labelText: '組織コード',
+              labelText: '招待コード',
               helperText: '管理者から教えてもらったコードを入力してください',
               border: OutlineInputBorder(),
             ),

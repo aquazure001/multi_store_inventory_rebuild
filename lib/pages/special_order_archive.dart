@@ -243,6 +243,7 @@ String buildSpecialOrderArchiveCsv(
       '区分', '商品名', 'コード', '販売開始', '販売終了', //
       '顧客コード', '顧客名', '店舗', '個数', '状態',
       '注文・発注日', '引渡・入荷日', '担当者',
+      '抽選結果', '入金',
     ],
   ];
   final items = _specialOrderItems(raw).where((i) => ids.contains(i.id));
@@ -314,7 +315,9 @@ String buildSpecialOrderArchiveCsv(
             : (o['reserved'] == true ? '取置き' : '未引渡し'),
         _specialOrderCsvDate(o['orderedAt'] ?? o['at']),
         _specialOrderCsvDate(o['deliveredAt']),
-        '',
+        o['staffName'],
+        _kLotteryLabels[o['lottery']] ?? '未定',
+        o['paid'] == true ? '入金済み' : '未入金',
       ]);
     }
 

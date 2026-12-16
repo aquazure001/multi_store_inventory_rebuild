@@ -38,9 +38,7 @@ class _OrgManagementPageState extends State<OrgManagementPage> {
       final od = orgDoc.data() ?? {};
       _orgName = od['name']?.toString() ?? AppSession.orgId;
       _logoUrl = od['logoBase64']?.toString() ?? '';
-      _inviteCode = od['inviteCode']?.toString().isNotEmpty == true
-          ? od['inviteCode'].toString()
-          : AppSession.orgId;
+      _inviteCode = await _loadInviteCode(AppSession.orgId);
 
       final membersSnap = await fs
           .collection('users')
@@ -343,6 +341,9 @@ class _OrgManagementPageState extends State<OrgManagementPage> {
       for (final doc in membersSnap.docs) {
         if (doc.id != AppSession.uid) batch.delete(doc.reference);
       }
+      for (final doc in (await _invitesOf(AppSession.orgId)).docs) {
+        batch.delete(doc.reference);
+      }
       // orgs ドキュメントを削除
       batch.delete(fs.collection('orgs').doc(AppSession.orgId));
       await batch.commit();
@@ -516,7 +517,9 @@ class _OrgManagementPageState extends State<OrgManagementPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('$email をメンバーから削除しますか？\n削除後、そのユーザーは組織設定画面へ移動します。'),
+              Text(
+                '$email をメンバーから削除しますか？\n削除後、そのユーザーは組織設定画面へ移動します。\n招待コードは自動で新しくなります。',
+              ),
               const SizedBox(height: 12),
               CheckboxListTile(
                 value: requestDisable,
@@ -554,6 +557,11 @@ class _OrgManagementPageState extends State<OrgManagementPage> {
       // users更新と削除依頼の作成を同時に行う（ルール側で「削除直前まで
       // 自組織のメンバーだったか」を確認するため、別々に書き込まない）
       final batch = fs.batch();
+      _addInviteRotation(
+        batch,
+        await _invitesOf(AppSession.orgId),
+        AppSession.orgId,
+      );
       batch.update(fs.collection('users').doc(uid), {
         'orgId': '',
         'role': 'admin',
@@ -582,75 +590,34 @@ class _OrgManagementPageState extends State<OrgManagementPage> {
   }
 
   Future<void> _changeInviteCode() async {
-    final ctrl = TextEditingController(text: _inviteCode);
-    String? dialogError;
     final result = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: const Text('招待コードを変更'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'メンバーが参加時に入力するコードです。\n英小文字・数字・_のみ使用できます。',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: ctrl,
-                decoration: const InputDecoration(
-                  labelText: '新しい招待コード',
-                  border: OutlineInputBorder(),
-                ),
-                autocorrect: false,
-                autofocus: true,
-                onSubmitted: (_) => Navigator.pop(ctx, true),
-              ),
-              if (dialogError != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  dialogError!,
-                  style: const TextStyle(color: Colors.red, fontSize: 12),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('キャンセル'),
-            ),
-            TextButton(
-              onPressed: () {
-                final v = ctrl.text.trim();
-                if (!RegExp(r'^[a-z0-9_]+$').hasMatch(v)) {
-                  setS(() => dialogError = '英小文字・数字・_のみ使用できます');
-                  return;
-                }
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('変更'),
-            ),
-          ],
+      builder: (ctx) => AlertDialog(
+        title: const Text('招待コードを作り直す'),
+        content: const Text(
+          '新しいコードを自動で作ります。今のコードでは参加できなくなります。\n'
+          '参加済みのメンバーには影響しません。',
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('キャンセル'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('作り直す'),
+          ),
+        ],
       ),
     );
     if (result != true) return;
-    final newCode = ctrl.text.trim();
-    if (newCode.isEmpty || newCode == _inviteCode) return;
     try {
-      await FirebaseFirestore.instance
-          .collection('orgs')
-          .doc(AppSession.orgId)
-          .update({'inviteCode': newCode});
-      setState(() => _inviteCode = newCode);
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('招待コードを変更しました')));
-      }
+      final code = await _rotateInviteCode(AppSession.orgId);
+      if (!mounted) return;
+      setState(() => _inviteCode = code);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('招待コードを作り直しました')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -783,7 +750,7 @@ class _OrgManagementPageState extends State<OrgManagementPage> {
                             children: [
                               Icon(Icons.key, size: 18),
                               SizedBox(width: 8),
-                              Text('招待コードを変更'),
+                              Text('招待コードを作り直す'),
                             ],
                           ),
                         ),

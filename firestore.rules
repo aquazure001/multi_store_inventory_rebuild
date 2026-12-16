@@ -153,6 +153,93 @@ service cloud.firestore {
       return id.matches('.*__stores$');
     }
 
+    // ── 特別発注・新商品発注 ──────────────────────────────
+    // 発注期間・発注数を持つドキュメント本体は統括管理者だけが書き込める。
+    // 顧客の希望は customer_orders サブコレクションに1件ずつ持ち、
+    // スタッフは「新規登録」と各フラグをONにすることだけができる。
+    function isSpecialOrdersDocId(id) {
+      return id.matches('.*__special_orders$');
+    }
+
+    function myNickname() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid))
+        .data.get('nickname', '');
+    }
+
+    // スタッフが扱える店舗。組織adminは全店舗。
+    function canUseStore(docId, storeId) {
+      return isMyOrgDocId(docId) &&
+        (myRole() == 'admin' || storeId in myStoreIds());
+    }
+
+    // 不当選は取り分け・お渡し不可。
+    function isValidCustomerOrder(data) {
+      return data.lottery in ['undecided', 'won', 'lost'] &&
+        data.reserved is bool && data.delivered is bool && data.paid is bool &&
+        data.qty is int && data.qty > 0 &&
+        data.storeId is string &&
+        (data.lottery != 'lost' ||
+          (data.reserved == false && data.delivered == false));
+    }
+
+    function isStaffNewOrder(docId, data) {
+      return canUseStore(docId, data.storeId) &&
+        data.keys().hasOnly([
+          'id', 'kind', 'itemId', 'lotKey', 'itemCode', 'itemName',
+          'customerCode', 'customerName', 'storeId', 'storeName', 'staffName',
+          'qty', 'lottery', 'reserved', 'delivered', 'paid',
+          'orderedAt', 'createdBy', 'createdByName']) &&
+        data.lottery == 'undecided' &&
+        data.reserved == false && data.delivered == false &&
+        data.paid == false &&
+        data.customerCode is string && data.customerCode.size() > 0 &&
+        data.orderedAt == request.time &&
+        data.createdBy == request.auth.uid &&
+        data.createdByName == myNickname();
+    }
+
+    // スタッフの操作は、フラグ1つを false → true にして、
+    // 実行者と日時を記録することだけ。
+    function turnsOn(flag) {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([flag, flag + 'By', flag + 'ByName', flag + 'At']) &&
+        resource.data.get(flag, false) != true &&
+        request.resource.data[flag] == true &&
+        request.resource.data[flag + 'By'] == request.auth.uid &&
+        request.resource.data[flag + 'ByName'] == myNickname() &&
+        request.resource.data[flag + 'At'] == request.time;
+    }
+
+    // 入力した招待コードが、その組織のものか。コードは users と同じ
+    // 書き込みで org_joins/{uid} に置く（users は他人も読めるため）。
+    function hasInvite(orgId) {
+      return existsAfter(/databases/$(database)/documents/org_joins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/org_invites/$(
+          getAfter(/databases/$(database)/documents/org_joins/$(request.auth.uid)).data.code))
+          .data.orgId == orgId;
+    }
+
+    // 所属を持っていない人が、組織に入るときの確認。
+    //   member … 実在する組織の招待コードが必要
+    //   admin  … 自分が作成した組織だけ（外されたメンバーは管理者で戻れない）
+    function canEnterOrg(orgId, role) {
+      return orgId == '' ||
+        (exists(/databases/$(database)/documents/orgs/$(orgId)) &&
+          ((role == 'member' && hasInvite(orgId)) ||
+            (role == 'admin' &&
+              get(/databases/$(database)/documents/orgs/$(orgId))
+                .data.get('createdBy', '') == request.auth.uid)));
+    }
+
+    // 組織IDは正規表現の一部として使うので、記号を含むものは作れないようにする。
+    // データだけが残っている組織IDは、旧システムの持ち主以外は使えない。
+    function canCreateOrg(orgId) {
+      return orgId.matches('^[A-Za-z0-9_]+$') && !orgId.matches('.*__.*') &&
+        request.resource.data.createdBy == request.auth.uid &&
+        (!exists(/databases/$(database)/documents/inventory_shared_v1/$('org_' + orgId + '__stores')) ||
+          get(/databases/$(database)/documents/organizations/$(orgId)).data.ownerUid == request.auth.uid);
+    }
+
     // ── users ────────────────────────────────────────────
     // 読み取り: 認証済みなら誰でも可（組織参加時の人数チェック等で
     //           他組織メンバーの一覧を読む必要があるため現状維持）
@@ -174,13 +261,19 @@ service cloud.firestore {
 
       allow create: if isSignedIn()
         && request.auth.uid == uid
-        && request.resource.data.role in ['admin', 'member'];
+        && request.resource.data.role in ['admin', 'member']
+        && canEnterOrg(request.resource.data.orgId, request.resource.data.role);
 
       allow update: if isSignedIn() && (
         (request.auth.uid == uid && (
-          resource.data.orgId == '' ||
+          (resource.data.orgId == '' &&
+           request.resource.data.role in ['admin', 'member'] &&
+           canEnterOrg(request.resource.data.orgId, request.resource.data.role)) ||
           (request.resource.data.orgId == resource.data.orgId &&
-           request.resource.data.role == resource.data.role) ||
+           request.resource.data.role == resource.data.role &&
+           (resource.data.role == 'admin' ||
+            !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['storeIds']))) ||
           (request.resource.data.orgId == '' && request.resource.data.role == 'admin')
         ))
         ||
@@ -198,16 +291,34 @@ service cloud.firestore {
       allow delete: if isSignedIn() && request.auth.uid == uid;
     }
 
-    // ── orgs（組織メタデータ：名前・ロゴ・招待コード・上限設定など）──
+    // ── 招待コード ───────────────────────────────────────
+    // ドキュメントID＝コード。知っている人だけが1件ずつ引ける。
+    // 一覧・作成・削除はその組織の管理者か統括管理者のみ。
+    match /org_invites/{code} {
+      allow get: if isSignedIn();
+      allow list, delete: if isSignedIn() &&
+        (isSuperAdmin() || isOrgAdmin(resource.data.orgId));
+      allow create: if isSignedIn() &&
+        (isSuperAdmin() || isOrgAdmin(request.resource.data.orgId)) &&
+        code.matches('^[a-z0-9]{12}$') &&
+        request.resource.data.keys().hasOnly(['orgId', 'createdAt', 'createdBy']);
+    }
+
+    match /org_joins/{uid} {
+      allow create, update, delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // ── orgs（組織メタデータ：名前・ロゴ・上限設定など）──
     // 読み取り: 認証済みなら誰でも可
     //           （広告配信機能が他組織のadSlots等を横断的に読む、
-    //            招待コード参加フローが参加前の組織情報を読む必要がある）
+    //            参加フローが参加前の組織情報を読む必要がある。
+    //            誰でも読めるので招待コードは置かない）
     // 作成: 現在どの組織にも属していないユーザーのみ（新規組織作成）
     // 更新・削除: 自組織の管理者、または統括管理者のみ
     match /orgs/{orgId} {
       allow read: if isSignedIn();
 
-      allow create: if isSignedIn() && myOrgId() == '';
+      allow create: if isSignedIn() && myOrgId() == '' && canCreateOrg(orgId);
 
       allow update, delete: if isSignedIn() &&
         (isSuperAdmin() || isOrgAdmin(orgId));
@@ -259,6 +370,7 @@ service cloud.firestore {
       );
 
       allow write: if isSignedIn() && !isLegacyDocId(docId) && (
+        isSpecialOrdersDocId(docId) ? isSuperAdmin() :
         (isBillingDocId(docId) || isBillingPersonalDataDocId(docId) || isBillingAuditDocId(docId))
           ? isSuperAdmin() :
         isAdminWriteDocId(docId) ? (isSuperAdmin() || isMyOrgAdminDocId(docId)) :
@@ -299,7 +411,7 @@ service cloud.firestore {
               ? (isSuperAdmin() || isOwnBillingEntry(docId))
               : (isSuperAdmin() || isMyOrgDocId(docId))
         );
-        allow create: if isSignedIn() && (
+        allow create: if isSignedIn() && !isSpecialOrdersDocId(docId) && (
           (isBillingDocId(docId) || isBillingPersonalDataDocId(docId) || isBillingAuditDocId(docId))
             ? isOwnBillingEntryCreate(docId)
             : isAdminWriteDocId(docId)
@@ -332,6 +444,32 @@ service cloud.firestore {
           (isSuperAdmin() || isMyOrgDocId(docId));
         allow create: if isSignedIn() &&
           (isSuperAdmin() || isMyOrgAdminDocId(docId));
+      }
+
+      // 特別発注の顧客の希望（1件1ドキュメント）。
+      // スタッフの一覧取得は、所属店舗で絞り込んだクエリだけが通る。
+      match /customer_orders/{orderId} {
+        allow read: if isSignedIn() && isSpecialOrdersDocId(docId) &&
+          (isSuperAdmin() || canUseStore(docId, resource.data.storeId));
+
+        allow create: if isSignedIn() && isSpecialOrdersDocId(docId) && (
+          isSuperAdmin()
+            ? isValidCustomerOrder(request.resource.data)
+            : (isStaffNewOrder(docId, request.resource.data) &&
+               isValidCustomerOrder(request.resource.data))
+        );
+
+        allow update: if isSignedIn() && isSpecialOrdersDocId(docId) && (
+          isSuperAdmin()
+            ? isValidCustomerOrder(request.resource.data)
+            : (canUseStore(docId, resource.data.storeId) &&
+               (turnsOn('reserved') || turnsOn('delivered') ||
+                turnsOn('paid')) &&
+               isValidCustomerOrder(request.resource.data))
+        );
+
+        allow delete: if isSignedIn() && isSpecialOrdersDocId(docId) &&
+          isSuperAdmin();
       }
 
       // storesドキュメント配下、店舗ごとの請求・受領・領収書の非開示状態。

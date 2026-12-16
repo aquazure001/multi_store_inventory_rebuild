@@ -1360,6 +1360,7 @@ class _StoreListPageState extends State<StoreListPage> {
       body: SafeArea(
         child: Column(
           children: [
+            const SpecialOrderAlertHost(),
             if (!_loading && _error == null && _isRestricted)
               Container(
                 width: double.infinity,

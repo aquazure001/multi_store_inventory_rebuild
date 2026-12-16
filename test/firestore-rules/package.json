@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-special-orders --config ../../firebase.json 'node --test'"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.10.0"
+  }
+}
