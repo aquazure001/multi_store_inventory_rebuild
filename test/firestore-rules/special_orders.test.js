@@ -179,6 +179,15 @@ test('組織から外された人は、管理者として戻れない', async ()
   await assertFails(setDoc(me, { orgId: 'o1', role: 'member' }));
 });
 
+test('旧データ（全店舗の顧客情報）は統括管理者だけが扱える', async () => {
+  const legacy = (db) => doc(db, `${MAIN}/private/legacy`);
+  await assertSucceeds(setDoc(legacy(superAdmin()), { homeCareCustomerOrders: {} }));
+  await assertSucceeds(getDoc(legacy(superAdmin())));
+  await assertFails(getDoc(legacy(staff())));
+  await assertFails(getDoc(legacy(admin())));
+  await assertFails(setDoc(legacy(admin()), {}));
+});
+
 // ── 招待コード ──
 const CODE = 'abcdefgh2345';
 const NEXT = 'mnpqrstu6789';

@@ -1128,10 +1128,23 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
       if (done) {
         final updates = planSpecialOrderPurge(latest.raw, ids).updates;
         final batch = FirebaseFirestore.instance.batch();
+        // 顧客注文の旧データは private/legacy に移してあるので、分けて消す。
+        bool isLegacyOrder(String path) => [
+          _kHomeCareKind,
+          _kNewProductKind,
+        ].any((k) => path.startsWith('${_customerOrdersFieldOf(k)}.'));
         batch.update(ref, {
           for (final e in updates.entries)
-            e.key: e.value ?? FieldValue.delete(),
+            if (!isLegacyOrder(e.key)) e.key: e.value ?? FieldValue.delete(),
         });
+        final legacyRef = ref.collection('private').doc('legacy');
+        final legacyDeletes = {
+          for (final path in updates.keys)
+            if (isLegacyOrder(path)) path: FieldValue.delete(),
+        };
+        if (legacyDeletes.isNotEmpty && (await legacyRef.get()).exists) {
+          batch.update(legacyRef, legacyDeletes);
+        }
         for (final order in latest.orders) {
           final field = _customerOrdersFieldOf(order.kind);
           if (updates.containsKey('$field.${order.id}')) {

@@ -6,8 +6,7 @@ part of '../main.dart';
 // org_{orgId}__special_orders
 //   items / *Lots / *LotOrders … 発注期間・在庫・発注（書き込みは統括管理者のみ）
 //   customer_orders/{id}       … 顧客の希望（1件1ドキュメント）
-// 旧形式の homeCareCustomerOrders / newProductCustomerOrders のマップは、
-// 移行前のデータとして残すだけで画面では使わない。
+//   private/legacy             … 移行前の旧データ（統括管理者のみ）。画面では使わない。
 // ─────────────────────────────────────────────
 
 const _kHomeCareKind = 'homeCare';

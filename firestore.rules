@@ -448,6 +448,13 @@ service cloud.firestore {
           (isSuperAdmin() || isMyOrgAdminDocId(docId));
       }
 
+      // 特別発注の旧形式のデータ（全店舗分の顧客情報を含む）。
+      // 本体はメンバー全員が読めるので、移行時にここへ移す。
+      match /private/{privateId} {
+        allow read, write: if isSignedIn() && isSpecialOrdersDocId(docId) &&
+          isSuperAdmin();
+      }
+
       // 特別発注の顧客の希望（1件1ドキュメント）。
       // スタッフの一覧取得は、所属店舗で絞り込んだクエリだけが通る。
       match /customer_orders/{orderId} {

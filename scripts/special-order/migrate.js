@@ -1,14 +1,17 @@
 // 特別発注の顧客の希望を、マップ形式から customer_orders サブコレクションへコピーする。
-// 元のデータは変更も削除もしない。何度実行しても、作成済みの分は飛ばす。
+// 照合できたら、顧客情報を含む旧形式のデータを、統括管理者だけが読める
+// private/legacy へ移す（内容は変えない）。何度実行しても、作成済みの分は飛ばす。
 //
-//   node migrate.js          … 書き込まずに内容と件数を確認
-//   node migrate.js --apply  … コピーして、商品ごとの件数・個数を照合
+//   node migrate.js            … 書き込まずに内容と件数を確認
+//   node migrate.js --apply    … コピー・照合・旧データの移動
+//   node migrate.js --restore  … 旧データを元の場所へ戻す（旧アプリに戻すとき）
 //
 // 本番では ../firestore-backup のサービスアカウント鍵を使う。
 // FIRESTORE_EMULATOR_HOST を設定するとエミュレータに対して実行する。
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { isDeepStrictEqual } = require('util');
 const admin = require(path.join(__dirname, '../firestore-backup/node_modules/firebase-admin'));
 
 const PROJECT = 'multi-store-inventory-app';
@@ -18,7 +21,28 @@ const SOURCES = [
   ['homeCareCustomerOrders', 'homeCare'],
   ['newProductCustomerOrders', 'newProduct'],
 ];
+// スタッフに読ませないため本体から移す項目（顧客名・顧客コードを含む）。
+const PRIVATE_FIELDS = [...SOURCES.map(([field]) => field), 'homeCareHandoverLogs'];
 const apply = process.argv.includes('--apply');
+const restore = process.argv.includes('--restore');
+const legacyRef = (ref) => ref.collection('private').doc('legacy');
+
+// PRIVATE_FIELDS を [from] から [to] へ、1回の書き込みで移す。
+async function moveFields(db, from, to) {
+  return db.runTransaction(async (tx) => {
+    const [source, target] = await tx.getAll(from, to);
+    const data = source.data() || {};
+    const fields = PRIVATE_FIELDS.filter((f) => f in data);
+    if (!fields.length) return [];
+    const clash = fields.filter((f) =>
+      f in (target.data() || {}) && !isDeepStrictEqual(target.data()[f], data[f]));
+    if (clash.length) throw new Error(`移動先に違う内容があります: ${clash.join(', ')}`);
+    tx.set(to, Object.fromEntries(fields.map((f) => [f, data[f]])), { mergeFields: fields });
+    tx.update(from, Object.fromEntries(
+      fields.map((f) => [f, admin.firestore.FieldValue.delete()])));
+    return fields;
+  });
+}
 
 const toInt = (v) => Math.max(0, parseInt(v, 10) || 0);
 const normalizeName = (s) => String(s || '').trim().replace(/店$/, '');
@@ -79,7 +103,13 @@ async function main() {
     const orgPrefix = doc.id.replace(/special_orders$/, '');
     const stores = (all.docs.find((d) => d.id === `${orgPrefix}stores`)?.data().items || [])
       .map((s) => ({ id: String(s.id), name: String(s.name) }));
-    const data = doc.data();
+    if (restore) {
+      const moved = await moveFields(db, legacyRef(doc.ref), doc.ref);
+      console.log(`${doc.id}: 元へ戻した項目 ${moved.join(', ') || 'なし'}`);
+      continue;
+    }
+    // 移動済みの分も含めて照合する。
+    const data = { ...(await legacyRef(doc.ref).get()).data(), ...doc.data() };
     const rows = SOURCES.flatMap(([field, kind]) =>
       Object.entries(data[field] || {}).map(([id, o]) => convert(id, o, kind, stores)));
     const itemIds = new Set((data.items || []).map((i) => i.id));
@@ -122,9 +152,23 @@ async function main() {
       failed = true;
       console.error('照合NG: 移行前後が一致しません');
       console.table(summarize(copied));
+      continue;
+    }
+
+    const moved = await moveFields(db, doc.ref, legacyRef(doc.ref));
+    const kept = (await legacyRef(doc.ref).get()).data() || {};
+    const main = (await doc.ref.get()).data();
+    const ok = PRIVATE_FIELDS.every((f) =>
+      !(f in main) && isDeepStrictEqual(kept[f], data[f]));
+    console.log(`旧データを private/legacy へ移動: ${moved.join(', ') || '移動済み'}`);
+    if (ok) {
+      console.log('照合OK: 移した旧データが元の内容と一致');
+    } else {
+      failed = true;
+      console.error('照合NG: 移した旧データが一致しません（移行前の保存ファイルを確認）');
     }
   }
-  if (!apply) console.log('\n（確認のみ。書き込んでいません）');
+  if (!apply && !restore) console.log('\n（確認のみ。書き込んでいません）');
   process.exit(failed ? 1 : 0);
 }
 
