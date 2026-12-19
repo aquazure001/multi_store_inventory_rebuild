@@ -39,7 +39,8 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
   // 発注期間タブの並び順。開いている間は変えない（操作した商品が移動しないように）。
   final List<String> _periodOrder = [];
 
-  static const _kTypes = ['特別発注', '新規発注', 'その他'];
+  // 発注期間タブの種類の絞り込み。null はすべて。
+  String? _group;
 
   List<SpecialOrderItem> get _items => _data?.items ?? const [];
 
@@ -257,7 +258,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
 
   Future<void> _reflectExistingItemsToMasters() async {
     final targetItems = _items
-        .where((item) => item.type == '特別発注' || item.type == '新規発注')
+        .where((item) => item.type != 'その他')
         .where((item) => _normalizeCode(item.code).isNotEmpty)
         .toList();
 
@@ -600,16 +601,29 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
                     const SizedBox(height: 4),
                     Wrap(
                       spacing: 8,
-                      children: _kTypes
-                          .map(
-                            (t) => ChoiceChip(
-                              label: Text(t),
-                              selected: selectedType == t,
-                              onSelected: (_) => setS(() => selectedType = t),
-                            ),
-                          )
-                          .toList(),
+                      children: _kRegisterTypes.map((t) {
+                        // 編集では、在庫のまとまりが変わる種類には切り替えられない。
+                        final locked =
+                            isEdit &&
+                            _isHomeCareType(t, initial.name) !=
+                                _isHomeCareItem(initial);
+                        return ChoiceChip(
+                          label: Text(_specialOrderTypeLabel(t)),
+                          selected: selectedType == t,
+                          onSelected: locked
+                              ? null
+                              : (_) => setS(() => selectedType = t),
+                        );
+                      }).toList(),
                     ),
+                    if (isEdit)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'ホームケアセットかどうかは、在庫が分かれるため編集では変えられません。',
+                          style: TextStyle(fontSize: 11, color: Colors.grey),
+                        ),
+                      ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: nameCtrl,
@@ -1312,10 +1326,29 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
             );
           });
     _periodOrder.addAll(added);
-    final keys = _periodOrder.where(data.products.containsKey);
+    final all = _periodOrder.where(data.products.containsKey).toList();
+    final keys = all
+        .where((k) => _group == null || data.groupOfProduct(k) == _group)
+        .toList();
     return ListView(
       padding: const EdgeInsets.only(bottom: 88),
       children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final entry in <String?, String>{
+                null: 'すべて',
+                ..._kGroupLabels,
+              }.entries)
+                if (entry.key == null ||
+                    all.any((k) => data.groupOfProduct(k) == entry.key))
+                  _groupChip(data, all, entry.key, entry.value),
+            ],
+          ),
+        ),
         for (final key in keys)
           ProductPeriodCard(
             key: ValueKey(key),
@@ -1329,6 +1362,33 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
             onEditLegacy: _editHomeCareLegacyOrder,
           ),
       ],
+    );
+  }
+
+  Widget _groupChip(
+    SpecialOrderData data,
+    List<String> all,
+    String? group,
+    String label,
+  ) {
+    final inGroup = all.where(
+      (k) => group == null || data.groupOfProduct(k) == group,
+    );
+    // 今すぐ発注が必要な商品の数を、赤い丸で知らせる。
+    final urgent = inGroup.where((k) => data.demandOf(k).required > 0).length;
+    return ChoiceChip(
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('$label ${inGroup.length}'),
+          if (urgent > 0) ...[
+            const SizedBox(width: 6),
+            Badge(label: Text('$urgent'), backgroundColor: Colors.red),
+          ],
+        ],
+      ),
+      selected: _group == group,
+      onSelected: (_) => setState(() => _group = group),
     );
   }
 

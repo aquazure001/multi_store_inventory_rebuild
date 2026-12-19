@@ -70,8 +70,8 @@ List<SpecialOrderPasteRow> parseSpecialOrderPaste(
       continue;
     }
     final type = cells[0];
-    if (type != '特別発注' && type != '新規発注') {
-      rows.add(fail('種別は「特別発注」か「新規発注」にしてください。'));
+    if (type != '特別発注' && type != '新規発注' && type != _kTypeHomeCare) {
+      rows.add(fail('種別は「ホームケアセット」「新規発注」「特別発注」のどれかにしてください。'));
       continue;
     }
     final code = cells[1].normalize();

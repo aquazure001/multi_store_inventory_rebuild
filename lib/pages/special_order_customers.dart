@@ -156,6 +156,7 @@ class _CustomerOrderList extends StatefulWidget {
 
 class _CustomerOrderListState extends State<_CustomerOrderList> {
   String _query = '';
+  String? _group;
   String? _product;
   String? _storeId;
   String? _staff;
@@ -305,6 +306,7 @@ class _CustomerOrderListState extends State<_CustomerOrderList> {
     };
     final q = _query.trim().toLowerCase();
     final visible = orders.where((o) {
+      if (_group != null && widget.data.groupOfOrder(o) != _group) return false;
       if (_product != null && o.productKey != _product) return false;
       if (_storeId != null && o.storeId != _storeId) return false;
       if (_staff != null && o.staffName != _staff) return false;
@@ -352,6 +354,7 @@ class _CustomerOrderListState extends State<_CustomerOrderList> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  _filter('種類', _group, _kGroupLabels, (v) => _group = v),
                   _filter('商品', _product, products, (v) => _product = v),
                   _filter('店舗', _storeId, {
                     for (final s in widget.stores) s.id: s.name,

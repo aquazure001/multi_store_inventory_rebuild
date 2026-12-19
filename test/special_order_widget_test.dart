@@ -67,6 +67,42 @@ bool enabled(WidgetTester tester, String label) =>
 void main() {
   tearDown(AppSession.clear);
 
+  test('種類は登録時に選び、昔の登録は商品名から分ける', () {
+    SpecialOrderData of(String type, String name, String code) =>
+        SpecialOrderData({
+          'items': [
+            {
+              'id': 'i',
+              'type': type,
+              'name': name,
+              'code': code,
+              'salesStart': '2026-01-01',
+              'salesEnd': '2026-12-31',
+              'arrival': '2026-12-31',
+            },
+          ],
+        }, const []);
+    String group(String type, String name) {
+      final d = of(type, name, '1');
+      return d.groupOfProduct(d.products.keys.single);
+    }
+
+    expect(group('ホームケアセット', 'セットA'), 'homecare');
+    expect(group('特別発注', 'ホームケアセット2026 D'), 'homecare');
+    expect(group('特別発注', 'ミニ付きセラム'), 'special');
+    expect(group('新規発注', 'ケース'), 'new');
+    expect(group('その他', 'なにか'), 'other');
+    // ホームケアセットは入荷済み累計で数える従来の在庫に入る（np_ なし）。
+    expect(
+      of('ホームケアセット', 'セットA', '1').products.keys.single.startsWith('np_'),
+      isFalse,
+    );
+    expect(
+      of('新規発注', 'ケース', '2').products.keys.single.startsWith('np_'),
+      isTrue,
+    );
+  });
+
   test('不当選は必要数に数えない', () {
     expect(data().demandOf(key).required, 5);
     expect(data().demandOf(key).requiredLots, 2);

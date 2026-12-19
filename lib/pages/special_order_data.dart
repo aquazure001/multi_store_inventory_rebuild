@@ -28,12 +28,42 @@ const Map<String, String> _kOrderFlagLabels = {
 CollectionReference<Map<String, dynamic>> get _customerOrdersRef =>
     AppSession.doc('special_orders').collection('customer_orders');
 
-bool _isHomeCareItem(SpecialOrderItem item) {
-  final name = item.name.toLowerCase();
-  return item.type == '特別発注' &&
-      (name.contains('ホームケア') ||
-          name.contains('homecare') ||
-          name.contains('home care'));
+const _kTypeHomeCare = 'ホームケアセット';
+
+/// 登録時に選ぶ種類。保存する値は従来のまま（新商品は '新規発注'）。
+const _kRegisterTypes = [_kTypeHomeCare, '新規発注', '特別発注', 'その他'];
+
+String _specialOrderTypeLabel(String type) => type == '新規発注' ? '新商品' : type;
+
+/// ホームケアセットとして扱うか。昔の登録（種類が「特別発注」で
+/// 商品名に「ホームケア」を含む）も、そのままホームケアセットに入れる。
+bool _isHomeCareType(String type, String name) {
+  if (type == _kTypeHomeCare) return true;
+  final lower = name.toLowerCase();
+  return type == '特別発注' &&
+      (lower.contains('ホームケア') ||
+          lower.contains('homecare') ||
+          lower.contains('home care'));
+}
+
+bool _isHomeCareItem(SpecialOrderItem item) =>
+    _isHomeCareType(item.type, item.name);
+
+/// 画面の分け方。ホームケアセット / 新商品 / 特別発注 / その他。
+const Map<String, String> _kGroupLabels = {
+  'homecare': 'ホームケアセット',
+  'new': '新商品',
+  'special': '特別発注',
+  'other': 'その他',
+};
+
+String _specialOrderGroupOf(SpecialOrderItem item) {
+  if (_isHomeCareItem(item)) return 'homecare';
+  return switch (item.type) {
+    '新規発注' => 'new',
+    '特別発注' => 'special',
+    _ => 'other',
+  };
 }
 
 String _productKeyOf(SpecialOrderItem item) => _isHomeCareItem(item)
@@ -105,6 +135,20 @@ class SpecialOrderData {
     }
     return result;
   }();
+
+  String groupOfProduct(String productKey) {
+    final list = products[productKey];
+    return list == null || list.isEmpty
+        ? 'other'
+        : _specialOrderGroupOf(list.last);
+  }
+
+  String groupOfOrder(CustomerOrder order) {
+    if (products.containsKey(order.productKey)) {
+      return groupOfProduct(order.productKey);
+    }
+    return order.kind == _kHomeCareKind ? 'homecare' : 'other';
+  }
 
   List<OrderPeriod> periodsOf(String productKey) => [
     for (final i in products[productKey] ?? const <SpecialOrderItem>[])

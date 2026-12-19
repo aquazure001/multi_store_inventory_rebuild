@@ -198,7 +198,7 @@ class SpecialOrderItem {
   });
 
   final String id;
-  final String type; // '特別発注' | '新規発注' | 'その他'
+  final String type; // 'ホームケアセット' | '新規発注'(画面では新商品) | '特別発注' | 'その他'
   final String name;
   final String code;
   final DateTime salesStart;

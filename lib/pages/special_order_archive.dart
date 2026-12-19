@@ -265,7 +265,7 @@ String buildSpecialOrderArchiveCsv(
       '',
       '',
       '',
-      item.type,
+      _kGroupLabels[_specialOrderGroupOf(item)],
       '',
       '',
       '',
