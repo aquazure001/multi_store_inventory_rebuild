@@ -27,9 +27,11 @@ bool _matchesStatus(CustomerOrder order, String filter) {
   };
 }
 
-/// 1件分の表示。操作できる内容は [isSuperAdmin] で変わる。
-class CustomerOrderCard extends StatelessWidget {
-  const CustomerOrderCard({
+String _fmtMd(DateTime d) => '${d.month}/${d.day}';
+
+/// 1件分の表示（商品とクールの下に並べる）。操作できる内容は [isSuperAdmin] で変わる。
+class CustomerOrderRow extends StatelessWidget {
+  const CustomerOrderRow({
     super.key,
     required this.order,
     required this.isSuperAdmin,
@@ -37,6 +39,8 @@ class CustomerOrderCard extends StatelessWidget {
     required this.onLottery,
     required this.onEdit,
     required this.onDelete,
+    this.selected = false,
+    this.onSelected,
   });
 
   final CustomerOrder order;
@@ -45,128 +49,166 @@ class CustomerOrderCard extends StatelessWidget {
   final void Function(String lottery) onLottery;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final bool selected;
+  final ValueChanged<bool>? onSelected;
 
   @override
   Widget build(BuildContext context) {
     final name = order.customerName.isEmpty ? '-' : order.customerName;
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${order.customerCode}　$name',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-                Text(
-                  '${order.qty} 個',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                if (isSuperAdmin) ...[
-                  IconButton(
-                    icon: const Icon(Icons.edit, size: 18),
-                    tooltip: '編集',
-                    onPressed: onEdit,
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete, size: 18, color: Colors.red),
-                    tooltip: '削除',
-                    onPressed: onDelete,
-                  ),
-                ],
-              ],
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: Colors.grey.shade300)),
+        color: selected ? Colors.blue.withValues(alpha: 0.06) : null,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (onSelected != null)
+            Checkbox(
+              value: selected,
+              visualDensity: VisualDensity.compact,
+              onChanged: (v) => onSelected!(v ?? false),
             ),
-            Text('${order.itemName}（${order.itemCode}）'),
-            Text(
-              '店舗: ${order.storeName.isEmpty ? '-' : order.storeName}　'
-              '担当: ${order.staffName.isEmpty ? '-' : order.staffName}　'
-              '受付: ${_fmtDateTime(order.receivedAt)}',
-              style: const TextStyle(fontSize: 12),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (isSuperAdmin)
-                  DropdownButton<String>(
-                    value: order.lottery,
-                    isDense: true,
-                    items: [
-                      for (final e in _kLotteryLabels.entries)
-                        DropdownMenuItem(
-                          value: e.key,
-                          child: Text('抽選: ${e.value}'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${order.customerCode}　$name',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    Text(
+                      '${order.qty} 個',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    if (isSuperAdmin) ...[
+                      IconButton(
+                        icon: const Icon(Icons.edit, size: 18),
+                        tooltip: '編集',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: onEdit,
+                      ),
+                      IconButton(
+                        icon: const Icon(
+                          Icons.delete,
+                          size: 18,
+                          color: Colors.red,
                         ),
+                        tooltip: '削除',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: onDelete,
+                      ),
                     ],
-                    onChanged: (v) {
-                      if (v != null && v != order.lottery) onLottery(v);
-                    },
-                  )
-                else
-                  Chip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text('抽選: ${_kLotteryLabels[order.lottery]}'),
-                  ),
-                for (final e in _kOrderFlagLabels.entries)
-                  FilterChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(e.value),
-                    selected: order.flag(e.key),
-                    // スタッフはONにするだけ。不当選は取り分け・お渡し不可。
-                    onSelected:
-                        (!isSuperAdmin && order.flag(e.key)) ||
-                            (order.isLost &&
-                                e.key != 'paid' &&
-                                !order.flag(e.key))
-                        ? null
-                        : (value) => onFlag(e.key, value),
-                  ),
+                  ],
+                ),
+                Text(
+                  '店舗: ${order.storeName.isEmpty ? '-' : order.storeName}　'
+                  '担当: ${order.staffName.isEmpty ? '-' : order.staffName}　'
+                  '受付: ${_fmtDateTime(order.receivedAt)}',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (isSuperAdmin)
+                      DropdownButton<String>(
+                        value: order.lottery,
+                        isDense: true,
+                        items: [
+                          for (final e in _kLotteryLabels.entries)
+                            DropdownMenuItem(
+                              value: e.key,
+                              child: Text('抽選: ${e.value}'),
+                            ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null && v != order.lottery) onLottery(v);
+                        },
+                      )
+                    else
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('抽選: ${_kLotteryLabels[order.lottery]}'),
+                      ),
+                    for (final e in _kOrderFlagLabels.entries)
+                      FilterChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(e.value),
+                        selected: order.flag(e.key),
+                        // スタッフはONにするだけ。不当選は取り分け・お渡し不可。
+                        onSelected:
+                            (!isSuperAdmin && order.flag(e.key)) ||
+                                (order.isLost &&
+                                    e.key != 'paid' &&
+                                    !order.flag(e.key))
+                            ? null
+                            : (value) => onFlag(e.key, value),
+                      ),
+                  ],
+                ),
+                for (final e in {
+                  'lottery': '抽選結果',
+                  ..._kOrderFlagLabels,
+                }.entries)
+                  if (order.history(e.key).isNotEmpty)
+                    Text(
+                      '${e.value}の操作: ${order.history(e.key)}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey.shade700,
+                      ),
+                    ),
               ],
             ),
-            for (final e in {'lottery': '抽選結果', ..._kOrderFlagLabels}.entries)
-              if (order.history(e.key).isNotEmpty)
-                Text(
-                  '${e.value}の操作: ${order.history(e.key)}',
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
-                ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _CustomerOrderList extends StatefulWidget {
-  const _CustomerOrderList({required this.data, required this.stores});
+/// 顧客リスト。商品ごと、その中をクール（発注期間）ごとにまとめて並べる。
+class CustomerOrderList extends StatefulWidget {
+  const CustomerOrderList({
+    super.key,
+    required this.data,
+    required this.stores,
+  });
 
   final SpecialOrderData data;
   final List<LegacyStore> stores;
 
   @override
-  State<_CustomerOrderList> createState() => _CustomerOrderListState();
+  State<CustomerOrderList> createState() => _CustomerOrderListState();
 }
 
-class _CustomerOrderListState extends State<_CustomerOrderList> {
+class _CustomerOrderListState extends State<CustomerOrderList> {
   String _query = '';
   String? _group;
   String? _product;
   String? _storeId;
   String? _staff;
   String? _status;
+  final Set<String> _selected = {};
 
   void _showError(String label, Object error) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('$label: $error'), backgroundColor: Colors.red),
     );
+  }
+
+  void _showInfo(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<bool> _confirm(String title, String body, {String ok = '実行する'}) async {
@@ -234,6 +276,56 @@ class _CustomerOrderListState extends State<_CustomerOrderList> {
     }
   }
 
+  /// 選んだ分をまとめて変更する。[action] は 'lot:won' / 'on:reserved' / 'off:paid' など。
+  Future<void> _bulk(String action) async {
+    final parts = action.split(':');
+    final kind = parts[0], value = parts[1];
+    final all = widget.data.orders.where((o) => _selected.contains(o.id));
+    bool eligible(CustomerOrder o) => switch (kind) {
+      'lot' =>
+        o.lottery != value && !(value == 'lost' && (o.reserved || o.delivered)),
+      'on' => !o.flag(value) && !(o.isLost && value != 'paid'),
+      _ => o.flag(value),
+    };
+    final targets = all.where(eligible).toList();
+    final skipped = all.length - targets.length;
+    if (targets.isEmpty) {
+      _showInfo('対象がありません（すでにその状態か、不当選・取り分け済みの分です）');
+      return;
+    }
+    final label = kind == 'lot'
+        ? '抽選を「${_kLotteryLabels[value]}」に'
+        : (kind == 'on'
+              ? '${_kOrderFlagLabels[value]}を済みに'
+              : '${_kOrderFlagLabels[value]}を未に戻');
+    final ok = await _confirm(
+      '$labelしますか？',
+      '${targets.length}件'
+          '${skipped > 0 ? '（$skipped件は対象外のため変更しません）' : ''}'
+          '${!AppSession.isSuperAdmin ? '\n\n登録後は自分で取り消せません' : ''}',
+    );
+    if (!ok) return;
+    try {
+      for (var i = 0; i < targets.length; i += 400) {
+        final batch = FirebaseFirestore.instance.batch();
+        for (final o in targets.skip(i).take(400)) {
+          batch.update(
+            _customerOrdersRef.doc(o.id),
+            kind == 'lot'
+                ? {'lottery': value, ..._stamp('lottery')}
+                : {value: kind == 'on', ..._stamp(value)},
+          );
+        }
+        await batch.commit();
+      }
+      if (!mounted) return;
+      setState(_selected.clear);
+      _showInfo('${targets.length}件を更新しました');
+    } catch (e) {
+      _showError('更新失敗', e);
+    }
+  }
+
   Future<void> _delete(CustomerOrder order) async {
     final ok = await _confirm('この希望を削除しますか？', _summary(order), ok: '削除する');
     if (!ok) return;
@@ -294,6 +386,158 @@ class _CustomerOrderListState extends State<_CustomerOrderList> {
     );
   }
 
+  Widget _row(CustomerOrder order) => CustomerOrderRow(
+    key: ValueKey(order.id),
+    order: order,
+    isSuperAdmin: AppSession.isSuperAdmin,
+    selected: _selected.contains(order.id),
+    onSelected: (v) => setState(
+      () => v ? _selected.add(order.id) : _selected.remove(order.id),
+    ),
+    onFlag: (flag, value) => _setFlag(order, flag, value),
+    onLottery: (lottery) => _setLottery(order, lottery),
+    onEdit: () => _edit(order),
+    onDelete: () => _delete(order),
+  );
+
+  /// 1つのクール（発注期間）の見出しと、その分の希望。
+  Widget _cool(SpecialOrderItem? period, List<CustomerOrder> orders) {
+    final ids = orders.map((o) => o.id).toSet();
+    final chosen = ids.where(_selected.contains).length;
+    final title = period == null
+        ? 'クール: 期間の登録なし'
+        : 'クール ${_fmtMd(period.salesStart)}〜${_fmtMd(period.salesEnd)}'
+              '　到着 ${_fmtMd(period.arrival)}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Checkbox(
+              tristate: true,
+              value: chosen == 0 ? false : (chosen == ids.length ? true : null),
+              visualDensity: VisualDensity.compact,
+              onChanged: (_) => setState(
+                () => chosen == ids.length
+                    ? _selected.removeAll(ids)
+                    : _selected.addAll(ids),
+              ),
+            ),
+            Expanded(
+              child: Text(
+                '$title　${orders.length}件',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.grey.shade700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        for (final o in orders) _row(o),
+      ],
+    );
+  }
+
+  Widget _productTile(String key, List<CustomerOrder> orders, bool open) {
+    final items = widget.data.products[key];
+    final first = orders.first;
+    final code = items?.last.code ?? first.itemCode;
+    final name = items?.last.name ?? first.itemName;
+    final group = _kGroupLabels[widget.data.groupOfOrder(first)] ?? '';
+    final qty = orders.fold(0, (a, o) => a + o.qty);
+    final reserved = orders
+        .where((o) => o.reserved)
+        .fold(0, (a, o) => a + o.qty);
+    final delivered = orders
+        .where((o) => o.delivered)
+        .fold(0, (a, o) => a + o.qty);
+    // クールごと。期間の開始日順で、期間が見つからない分は最後。
+    final byPeriod = <String, List<CustomerOrder>>{};
+    for (final o in orders) {
+      byPeriod.putIfAbsent(widget.data.periodIdOf(o), () => []).add(o);
+    }
+    SpecialOrderItem? periodOf(String id) =>
+        items?.where((i) => i.id == id).firstOrNull;
+    final ids = byPeriod.keys.toList()
+      ..sort((a, b) {
+        final pa = periodOf(a), pb = periodOf(b);
+        if (pa == null || pb == null) {
+          return pa == null && pb == null ? 0 : (pa == null ? 1 : -1);
+        }
+        return pa.salesStart.compareTo(pb.salesStart);
+      });
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: ExpansionTile(
+        key: PageStorageKey('customers_$key'),
+        initiallyExpanded: open,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+        childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+        title: Text(
+          '$code　$name',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '$group　${orders.length}件・$qty個'
+              '${ids.length > 1 ? '・${ids.length}クール' : ''}'
+              '　取り分け $reserved／お渡し $delivered／希望 $qty',
+              style: const TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 4),
+            LinearProgressIndicator(value: qty == 0 ? 0 : delivered / qty),
+          ],
+        ),
+        children: [for (final id in ids) _cool(periodOf(id), byPeriod[id]!)],
+      ),
+    );
+  }
+
+  Widget _bulkBar() {
+    final superAdmin = AppSession.isSuperAdmin;
+    Widget button(String label, String action) =>
+        OutlinedButton(onPressed: () => _bulk(action), child: Text(label));
+    return Material(
+      elevation: 8,
+      color: Theme.of(context).colorScheme.surface,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '${_selected.length}件を選択中',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              if (superAdmin) ...[
+                button('当選', 'lot:won'),
+                button('不当選', 'lot:lost'),
+                button('未定に戻す', 'lot:undecided'),
+              ],
+              for (final e in _kOrderFlagLabels.entries)
+                button('${e.value}にする', 'on:${e.key}'),
+              if (superAdmin)
+                for (final e in _kOrderFlagLabels.entries)
+                  button('${e.value}を未に戻す', 'off:${e.key}'),
+              TextButton(
+                onPressed: () => setState(_selected.clear),
+                child: const Text('選択をやめる'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final orders = widget.data.orders;
@@ -318,58 +562,86 @@ class _CustomerOrderListState extends State<_CustomerOrderList> {
           o.itemCode.toLowerCase().contains(q);
     }).toList();
     final total = visible.fold(0, (acc, o) => acc + o.qty);
+    final byProduct = <String, List<CustomerOrder>>{};
+    for (final o in visible) {
+      byProduct.putIfAbsent(o.productKey, () => []).add(o);
+    }
+    // 種類の順（ホームケアセット・新商品・特別発注・その他）、その中は商品コード順。
+    final groupOrder = _kGroupLabels.keys.toList();
+    final keys = byProduct.keys.toList()
+      ..sort((a, b) {
+        final ga = groupOrder.indexOf(
+          widget.data.groupOfOrder(byProduct[a]!.first),
+        );
+        final gb = groupOrder.indexOf(
+          widget.data.groupOfOrder(byProduct[b]!.first),
+        );
+        if (ga != gb) return ga.compareTo(gb);
+        return _naturalCompare(
+          byProduct[a]!.first.itemCode,
+          byProduct[b]!.first.itemCode,
+        );
+      });
+    final filtering =
+        _group != null ||
+        _product != null ||
+        _storeId != null ||
+        _staff != null ||
+        _status != null ||
+        q.isNotEmpty;
 
-    return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 88),
-      itemCount: visible.length + 1,
-      itemBuilder: (context, index) {
-        if (index > 0) {
-          final order = visible[index - 1];
-          return CustomerOrderCard(
-            key: ValueKey(order.id),
-            order: order,
-            isSuperAdmin: AppSession.isSuperAdmin,
-            onFlag: (flag, value) => _setFlag(order, flag, value),
-            onLottery: (lottery) => _setLottery(order, lottery),
-            onEdit: () => _edit(order),
-            onDelete: () => _delete(order),
-          );
-        }
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 88),
             children: [
-              TextField(
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: '顧客コード・顧客名・商品で検索',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: '顧客コード・顧客名・商品で検索',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onChanged: (v) => setState(() => _query = v),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _filter('種類', _group, _kGroupLabels, (v) => _group = v),
+                        _filter('商品', _product, products, (v) => _product = v),
+                        _filter('店舗', _storeId, {
+                          for (final s in widget.stores) s.id: s.name,
+                        }, (v) => _storeId = v),
+                        _filter('担当', _staff, staff, (v) => _staff = v),
+                        _filter(
+                          '状態',
+                          _status,
+                          _kStatusFilters,
+                          (v) => _status = v,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text('${keys.length}商品 / ${visible.length}件 / $total 個'),
+                    const AdInlineCardWidget(compact: true),
+                  ],
                 ),
-                onChanged: (v) => setState(() => _query = v),
               ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _filter('種類', _group, _kGroupLabels, (v) => _group = v),
-                  _filter('商品', _product, products, (v) => _product = v),
-                  _filter('店舗', _storeId, {
-                    for (final s in widget.stores) s.id: s.name,
-                  }, (v) => _storeId = v),
-                  _filter('担当', _staff, staff, (v) => _staff = v),
-                  _filter('状態', _status, _kStatusFilters, (v) => _status = v),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text('${visible.length}件 / $total 個'),
-              const AdInlineCardWidget(compact: true),
+              for (var i = 0; i < keys.length; i++)
+                _productTile(keys[i], byProduct[keys[i]]!, filtering || i == 0),
             ],
           ),
-        );
-      },
+        ),
+        if (_selected.isNotEmpty) _bulkBar(),
+      ],
     );
   }
 }
@@ -489,6 +761,57 @@ class _CustomerOrderDialogState extends State<_CustomerOrderDialog> {
     Navigator.of(context).pop(result);
   }
 
+  /// 受付日から自動で決まるクールの案内と、同じクールでの重複の確認。
+  List<Widget> _periodNotes() {
+    final key = _product;
+    if (key == null || !widget.data.products.containsKey(key)) return const [];
+    final periods = widget.data.periodsOf(key);
+    final day = jstDate(_receivedAt);
+    final active = activePeriod(periods, day);
+    final next = active == null ? nextPeriod(periods, day) : null;
+    final target = active ?? next;
+    final items = widget.data.products[key]!;
+    String range(OrderPeriod p) =>
+        '${p.start.month}/${p.start.day}〜${p.end.month}/${p.end.day}';
+    final message = active != null
+        ? 'この受付日は、クール ${range(active)}（到着 ${active.arrival.month}/${active.arrival.day}）に入ります。'
+        : (next != null
+              ? 'いまは受付期間外です。次のクール ${range(next)} の分として受け付けます。'
+              : 'いまは受付期間外で、次のクールが未登録です。統括管理者が発注期間を登録するまで、期間なしで受け付けます。');
+    final code = _code.text.trim();
+    final same = code.isEmpty
+        ? const <CustomerOrder>[]
+        : widget.data.orders
+              .where(
+                (o) =>
+                    o.id != widget.initial?.id &&
+                    o.productKey == key &&
+                    o.customerCode == code &&
+                    widget.data.periodIdOf(o) == (target?.id ?? ''),
+              )
+              .toList();
+    Widget note(String text, MaterialColor color) => Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: color.shade50,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(text, style: TextStyle(fontSize: 13, color: color.shade900)),
+    );
+    return [
+      if (items.isNotEmpty)
+        note(message, active != null ? Colors.green : Colors.orange),
+      if (same.isNotEmpty)
+        note(
+          'この顧客は、同じクールで登録済みです（${same.fold(0, (a, o) => a + o.qty)}個・'
+          '${_fmtDateTime(same.first.receivedAt)}）。続けると同じクールに${same.length + 1}件になります。',
+          Colors.deepOrange,
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final products = {
@@ -516,7 +839,12 @@ class _CustomerOrderDialogState extends State<_CustomerOrderDialog> {
       child: TextField(
         controller: c,
         keyboardType: number ? TextInputType.number : null,
-        onChanged: c == _code ? _fillName : null,
+        onChanged: c == _code
+            ? (v) {
+                _fillName(v);
+                setState(() {});
+              }
+            : null,
         decoration: InputDecoration(
           labelText: label,
           border: border,
@@ -546,7 +874,7 @@ class _CustomerOrderDialogState extends State<_CustomerOrderDialog> {
               child: Text(e.value, overflow: TextOverflow.ellipsis),
             ),
         ],
-        onChanged: onChanged,
+        onChanged: (v) => setState(() => onChanged(v)),
       ),
     );
 
@@ -559,6 +887,7 @@ class _CustomerOrderDialogState extends State<_CustomerOrderDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               dropdown('商品', _product, products, (v) => _product = v),
+              ..._periodNotes(),
               dropdown('店舗', _storeId, stores, (v) => _storeId = v),
               field(_code, '顧客コード'),
               field(_name, '顧客名'),

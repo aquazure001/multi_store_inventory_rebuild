@@ -46,10 +46,10 @@ SpecialOrderData data({bool lost = false}) {
 
 Widget app(Widget child) => MaterialApp(home: Scaffold(body: child));
 
-CustomerOrderCard card({
+CustomerOrderRow card({
   required bool isSuperAdmin,
   Map<String, dynamic> extra = const {},
-}) => CustomerOrderCard(
+}) => CustomerOrderRow(
   order: CustomerOrder('c1', {'customerCode': '1', 'qty': 1, ...extra}),
   isSuperAdmin: isSuperAdmin,
   onFlag: (_, _) {},
@@ -108,6 +108,110 @@ void main() {
     expect(data().demandOf(key).requiredLots, 2);
     expect(data(lost: true).demandOf(key).required, 0);
     expect(data(lost: true).alerts(DateTime.now()), isEmpty);
+  });
+
+  group('顧客リストは商品ごと・クールごとにまとめる', () {
+    SpecialOrderData grouped() {
+      final today = jstDate(DateTime.now());
+      Map<String, dynamic> item(
+        String id,
+        String name,
+        String code,
+        int from,
+        int to,
+      ) => {
+        'id': id,
+        'type': '新規発注',
+        'name': name,
+        'code': code,
+        'salesStart': day(today.add(Duration(days: from))),
+        'salesEnd': day(today.add(Duration(days: to))),
+        'arrival': day(today.add(Duration(days: to + 10))),
+      };
+      final a = specialOrderNewProductLotKey('100', '美容液');
+      final b = specialOrderNewProductLotKey('200', '乳液');
+      CustomerOrder order(
+        String id,
+        String itemId,
+        String lotKey,
+        String code,
+        String name,
+        int qty,
+      ) => CustomerOrder(id, {
+        'lotKey': lotKey,
+        'itemId': itemId,
+        'itemCode': code,
+        'itemName': name,
+        'customerCode': 'K$id',
+        'storeId': 's1',
+        'qty': qty,
+        'lottery': 'undecided',
+      });
+      return SpecialOrderData(
+        {
+          'items': [
+            item('i1', '美容液', '100', -30, -20),
+            item('i2', '美容液', '100', -5, 5),
+            item('i3', '乳液', '200', -5, 5),
+          ],
+        },
+        [
+          order('1', 'i1', a, '100', '美容液', 1),
+          order('2', 'i2', a, '100', '美容液', 2),
+          order('3', 'i2', a, '100', '美容液', 3),
+          order('4', 'i3', b, '200', '乳液', 4),
+        ],
+      );
+    }
+
+    Future<void> show(WidgetTester tester, {required bool superAdmin}) async {
+      AppSession.email = superAdmin
+          ? 're.start.niigata@gmail.com'
+          : 's@example.com';
+      AppSession.orgId = 'o1';
+      AppSession.role = superAdmin ? 'admin' : 'member';
+      await tester.binding.setSurfaceSize(const Size(900, 1600));
+      await tester.pumpWidget(
+        app(CustomerOrderList(data: grouped(), stores: const [])),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('商品の見出しと、クールごとの見出しが出る', (tester) async {
+      await show(tester, superAdmin: true);
+      expect(find.text('100　美容液'), findsOneWidget);
+      expect(find.text('200　乳液'), findsOneWidget);
+      expect(find.textContaining('2クール'), findsOneWidget);
+      expect(find.textContaining('クール ', findRichText: false), findsWidgets);
+      expect(find.textContaining('　2件'), findsOneWidget);
+      expect(find.textContaining('2商品 / 4件'), findsOneWidget);
+    });
+
+    testWidgets('選ぶとまとめて操作の帯が出る。スタッフに抽選のボタンはない', (tester) async {
+      await show(tester, superAdmin: false);
+      await tester.tap(find.byType(Checkbox).at(1));
+      await tester.pump();
+      expect(find.text('1件を選択中'), findsOneWidget);
+      expect(find.text('当選'), findsNothing);
+      expect(find.text('取り分け済みにする'), findsOneWidget);
+      expect(find.text('取り分け済みを未に戻す'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await show(tester, superAdmin: true);
+      await tester.tap(find.byType(Checkbox).at(1));
+      await tester.pump();
+      expect(find.text('当選'), findsOneWidget);
+      expect(find.text('取り分け済みを未に戻す'), findsOneWidget);
+    });
+
+    testWidgets('クールの見出しの印で、そのクールを全部選ぶ', (tester) async {
+      await show(tester, superAdmin: true);
+      final headers = find.byWidgetPredicate(
+        (w) => w is Checkbox && w.tristate,
+      );
+      await tester.tap(headers.at(1));
+      await tester.pump();
+      expect(find.text('2件を選択中'), findsOneWidget);
+    });
   });
 
   testWidgets('スタッフでは通知を取得も表示もしない', (tester) async {

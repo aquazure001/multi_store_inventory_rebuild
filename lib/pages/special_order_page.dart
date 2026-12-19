@@ -1450,7 +1450,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     }
 
     final customers = _body(
-      (data) => _CustomerOrderList(data: data, stores: _stores),
+      (data) => CustomerOrderList(data: data, stores: _stores),
     );
     if (!isSuperAdmin) {
       return Scaffold(
