@@ -192,15 +192,15 @@ void main() {
       await tester.tap(find.byType(Checkbox).at(1));
       await tester.pump();
       expect(find.text('1件を選択中'), findsOneWidget);
-      expect(find.text('当選'), findsNothing);
-      expect(find.text('取り分け済みにする'), findsOneWidget);
-      expect(find.text('取り分け済みを未に戻す'), findsNothing);
+      expect(find.text('当たり'), findsNothing);
+      expect(find.text('「取っておいた」にする'), findsOneWidget);
+      expect(find.text('「取っておいた」をもどす'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       await show(tester, superAdmin: true);
       await tester.tap(find.byType(Checkbox).at(1));
       await tester.pump();
-      expect(find.text('当選'), findsOneWidget);
-      expect(find.text('取り分け済みを未に戻す'), findsOneWidget);
+      expect(find.text('当たり'), findsOneWidget);
+      expect(find.text('「取っておいた」をもどす'), findsOneWidget);
     });
 
     testWidgets('受付期間の見出しの印で、その受付期間を全部選ぶ', (tester) async {
@@ -230,9 +230,9 @@ void main() {
     await tester.pumpWidget(
       app(card(isSuperAdmin: false, extra: {'reserved': true})),
     );
-    expect(enabled(tester, '取り分け済み'), isFalse);
-    expect(enabled(tester, 'お渡し済み'), isTrue);
-    expect(enabled(tester, '入金済み'), isTrue);
+    expect(enabled(tester, '取っておいた'), isFalse);
+    expect(enabled(tester, '渡した'), isTrue);
+    expect(enabled(tester, 'お金をもらった'), isTrue);
     expect(find.byIcon(Icons.edit), findsNothing);
     expect(find.byIcon(Icons.delete), findsNothing);
     expect(find.byType(DropdownButton<String>), findsNothing);
@@ -242,9 +242,9 @@ void main() {
     await tester.pumpWidget(
       app(card(isSuperAdmin: true, extra: {'lottery': 'lost'})),
     );
-    expect(enabled(tester, '取り分け済み'), isFalse);
-    expect(enabled(tester, 'お渡し済み'), isFalse);
-    expect(enabled(tester, '入金済み'), isTrue);
+    expect(enabled(tester, '取っておいた'), isFalse);
+    expect(enabled(tester, '渡した'), isFalse);
+    expect(enabled(tester, 'お金をもらった'), isTrue);
   });
 
   testWidgets('全画面通知は外側や戻る操作で閉じず、必要数がなくなると閉じる', (tester) async {

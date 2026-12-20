@@ -6,15 +6,15 @@ part of '../main.dart';
 // ─────────────────────────────────────────────
 
 const Map<String, String> _kStatusFilters = {
-  'lottery:undecided': '抽選: 未定',
-  'lottery:won': '抽選: 当選',
-  'lottery:lost': '抽選: 不当選',
-  'on:reserved': '取り分け済み',
-  'off:reserved': '未取り分け',
-  'on:delivered': 'お渡し済み',
-  'off:delivered': '未お渡し',
-  'on:paid': '入金済み',
-  'off:paid': '未入金',
+  'lottery:undecided': 'くじ: まだ決まっていない',
+  'lottery:won': 'くじ: 当たり',
+  'lottery:lost': 'くじ: はずれ',
+  'on:reserved': '取っておいた',
+  'off:reserved': 'まだ取っていない',
+  'on:delivered': '渡した',
+  'off:delivered': 'まだ渡していない',
+  'on:paid': 'お金をもらった',
+  'off:paid': 'まだもらっていない',
 };
 
 bool _matchesStatus(CustomerOrder order, String filter) {
@@ -107,9 +107,9 @@ class CustomerOrderRow extends StatelessWidget {
                   ],
                 ),
                 Text(
-                  '店舗: ${order.storeName.isEmpty ? '-' : order.storeName}　'
-                  '担当: ${order.staffName.isEmpty ? '-' : order.staffName}　'
-                  '受付: ${_fmtDateTime(order.receivedAt)}',
+                  'お店: ${order.storeName.isEmpty ? '-' : order.storeName}　'
+                  '受けた人: ${order.staffName.isEmpty ? '-' : order.staffName}　'
+                  '受けた日: ${_fmtDateTime(order.receivedAt)}',
                   style: const TextStyle(fontSize: 12),
                 ),
                 const SizedBox(height: 4),
@@ -126,7 +126,7 @@ class CustomerOrderRow extends StatelessWidget {
                           for (final e in _kLotteryLabels.entries)
                             DropdownMenuItem(
                               value: e.key,
-                              child: Text('抽選: ${e.value}'),
+                              child: Text('くじ: ${e.value}'),
                             ),
                         ],
                         onChanged: (v) {
@@ -136,7 +136,7 @@ class CustomerOrderRow extends StatelessWidget {
                     else
                       Chip(
                         visualDensity: VisualDensity.compact,
-                        label: Text('抽選: ${_kLotteryLabels[order.lottery]}'),
+                        label: Text('くじ: ${_kLotteryLabels[order.lottery]}'),
                       ),
                     for (final e in _kOrderFlagLabels.entries)
                       FilterChip(
@@ -155,7 +155,7 @@ class CustomerOrderRow extends StatelessWidget {
                   ],
                 ),
                 for (final e in {
-                  'lottery': '抽選結果',
+                  'lottery': 'くじの結果',
                   ..._kOrderFlagLabels,
                 }.entries)
                   if (order.history(e.key).isNotEmpty)
@@ -263,7 +263,7 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
 
   Future<void> _setLottery(CustomerOrder order, String lottery) async {
     if (lottery == 'lost' && (order.reserved || order.delivered)) {
-      _showError('変更できません', '先に取り分け済み・お渡し済みを取り消してください');
+      _showError('変更できません', '先に「取っておいた」「渡した」をはずしてください');
       return;
     }
     try {
@@ -290,7 +290,7 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
     final targets = all.where(eligible).toList();
     final skipped = all.length - targets.length;
     if (targets.isEmpty) {
-      _showInfo('対象がありません（すでにその状態か、不当選・取り分け済みの分です）');
+      _showInfo('対象がありません（もう同じ状態か、はずれの人か、取っておいた分です）');
       return;
     }
     final label = kind == 'lot'
@@ -483,9 +483,9 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '$group　希望 ${orders.length}件・$qty個'
+              '$group　希望 ${orders.length}件（合わせて $qty個）'
               '${ids.length > 1 ? '（${ids.length}回に分けて受付）' : ''}'
-              '　うち 取り分け済み $reserved個・お渡し済み $delivered個',
+              '　取っておいた $reserved個・渡した $delivered個',
               style: const TextStyle(fontSize: 12),
             ),
             const SizedBox(height: 4),
@@ -518,15 +518,15 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               if (superAdmin) ...[
-                button('当選', 'lot:won'),
-                button('不当選', 'lot:lost'),
-                button('未定に戻す', 'lot:undecided'),
+                button('当たり', 'lot:won'),
+                button('はずれ', 'lot:lost'),
+                button('決まっていないに戻す', 'lot:undecided'),
               ],
               for (final e in _kOrderFlagLabels.entries)
-                button('${e.value}にする', 'on:${e.key}'),
+                button('「${e.value}」にする', 'on:${e.key}'),
               if (superAdmin)
                 for (final e in _kOrderFlagLabels.entries)
-                  button('${e.value}を未に戻す', 'off:${e.key}'),
+                  button('「${e.value}」をもどす', 'off:${e.key}'),
               TextButton(
                 onPressed: () => setState(_selected.clear),
                 child: const Text('選択をやめる'),

@@ -13,16 +13,16 @@ const _kHomeCareKind = 'homeCare';
 const _kNewProductKind = 'newProduct';
 
 const Map<String, String> _kLotteryLabels = {
-  'undecided': '未定',
-  'won': '当選',
-  'lost': '不当選',
+  'undecided': 'まだ決まっていない',
+  'won': '当たり',
+  'lost': 'はずれ',
 };
 
 /// 独立した3つのフラグ。フィールド名と表示名。
 const Map<String, String> _kOrderFlagLabels = {
-  'reserved': '取り分け済み',
-  'delivered': 'お渡し済み',
-  'paid': '入金済み',
+  'reserved': '取っておいた',
+  'delivered': '渡した',
+  'paid': 'お金をもらった',
 };
 
 CollectionReference<Map<String, dynamic>> get _customerOrdersRef =>

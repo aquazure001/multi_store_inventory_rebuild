@@ -267,7 +267,7 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
     final ok = await _confirm(
       '発注しましたか？',
       '$count ロット × ${demand.lotSize} 個 = ${count * demand.lotSize} 個\n\n'
-          '「届き待ち」として記録します。',
+          '「まだ届いていない」として記録します。',
     );
     if (!ok) return;
     await _run(() async {
@@ -293,7 +293,7 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
         entry: entry,
         arrived: arrived,
       ),
-      arrived ? '在庫に ${entry.qty} 個を加えました' : '「届き待ち」に戻しました',
+      arrived ? '在庫に ${entry.qty} 個を加えました' : '「まだ届いていない」に戻しました',
     );
   }
 
@@ -474,8 +474,8 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
     final start = calendarDate(item.salesStart);
     final end = calendarDate(item.salesEnd);
     final state = today.isBefore(start)
-        ? '期間前'
-        : (today.isAfter(end) ? '終了' : '受付中');
+        ? 'まだ始まっていない'
+        : (today.isAfter(end) ? '終わった' : '受付中');
     final legacy =
         (widget.data.raw['orders'] as Map?)?[item.id] as Map? ?? const {};
     return Padding(
@@ -508,12 +508,12 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
           ),
           Text(
             '希望 ${sum((o) => !o.isLost)} 個　発注した数 $ordered 個　'
-            '抽選: 未定 ${sum((o) => o.lottery == 'undecided')}・'
-            '当選 ${sum((o) => o.lottery == 'won')}・'
-            '不当選 ${sum((o) => o.isLost)}　'
-            '取り分け ${sum((o) => o.reserved)}　'
-            'お渡し ${sum((o) => o.delivered)}　'
-            '入金 ${sum((o) => o.paid)}',
+            'くじ: まだ ${sum((o) => o.lottery == 'undecided')}・'
+            '当たり ${sum((o) => o.lottery == 'won')}・'
+            'はずれ ${sum((o) => o.isLost)}　'
+            '取っておいた ${sum((o) => o.reserved)}　'
+            '渡した ${sum((o) => o.delivered)}　'
+            'お金をもらった ${sum((o) => o.paid)}',
             style: const TextStyle(fontSize: 12),
           ),
           for (final store in widget.stores)
@@ -573,8 +573,8 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
             Text(
-              '在庫（お客様のいない分） ${demand.spare} 個'
-              '${demand.spareIncoming > 0 ? '（うち届き待ち ${demand.spareIncoming} 個）' : ''}',
+              'あまり（お客様の希望がない分） ${demand.spare} 個'
+              '${demand.spareIncoming > 0 ? '（うち まだ届いていない ${demand.spareIncoming} 個）' : ''}',
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             Text(
@@ -637,7 +637,7 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
                   Expanded(
                     child: Text(
                       '${_fmtDateTime(entry.orderedAt)}　${entry.qty} 個　'
-                      '${entry.isArrived ? '届いた' : '届き待ち'}',
+                      '${entry.isArrived ? '届いた' : 'まだ届いていない'}',
                       style: const TextStyle(fontSize: 12),
                     ),
                   ),
@@ -700,7 +700,7 @@ class _StockCountDialogState extends State<_StockCountDialog> {
         children: [
           const Text(
             'いま実際に手元にある数を数えて入力してください。'
-            '取り分け済みは含め、お渡し済みと届いていない分は含めません。',
+            '取っておいた分は入れて、渡した分と、まだ届いていない分は入れません。',
           ),
           TextField(
             controller: _count,
