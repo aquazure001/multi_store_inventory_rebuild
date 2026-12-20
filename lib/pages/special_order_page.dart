@@ -726,7 +726,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
                     ),
                     const SizedBox(height: 12),
                     const Text(
-                      '本店到着予定日',
+                      '本店に届く予定日',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 12,
@@ -813,7 +813,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
       final result = await showDialog<int?>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('旧方式発注分を修正'),
+          title: const Text('前のやり方で入力された発注分を修正'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -837,7 +837,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
               ),
               const SizedBox(height: 8),
               const Text(
-                '0にすると削除します。これは旧方式の入力数だけを修正します。',
+                '0にすると削除します。これは前のやり方で入力された数だけを修正します。',
                 style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
             ],
@@ -865,8 +865,8 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: const Text('旧方式発注分を削除'),
-            content: Text('$storeName の ${item.name} の旧方式発注分を削除しますか？'),
+            title: const Text('前のやり方で入力された発注分を削除'),
+            content: Text('$storeName の ${item.name} の前のやり方で入力された発注分を削除しますか？'),
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(ctx).pop(false),
@@ -898,7 +898,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('旧方式発注分を修正しました'),
+            content: Text('前のやり方で入力された発注分を修正しました'),
             backgroundColor: Colors.green,
           ),
         );

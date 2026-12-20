@@ -774,7 +774,7 @@ class _CustomerOrderDialogState extends State<_CustomerOrderDialog> {
     String range(OrderPeriod p) =>
         '${p.start.month}/${p.start.day}〜${p.end.month}/${p.end.day}';
     final message = active != null
-        ? 'この受付日は、受付期間 ${range(active)}（到着 ${active.arrival.month}/${active.arrival.day}）に入ります。'
+        ? 'この受付日は、受付期間 ${range(active)}（届く予定 ${active.arrival.month}/${active.arrival.day}）に入ります。'
         : (next != null
               ? 'いまは受付期間外です。次の受付期間 ${range(next)} の分として受け付けます。'
               : 'いまは受付期間外で、次の受付期間が未登録です。統括管理者が発注期間を登録するまで、期間なしで受け付けます。');

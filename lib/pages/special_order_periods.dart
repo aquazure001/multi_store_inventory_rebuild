@@ -488,7 +488,7 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
               Expanded(
                 child: Text(
                   '[$state] ${d(item.salesStart)}〜${d(item.salesEnd)}　'
-                  '到着予定 ${d(item.arrival)}',
+                  '届く予定 ${d(item.arrival)}',
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
@@ -526,7 +526,7 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
                   inventoryIntValue(legacy[store.id]),
                 ),
                 child: Text(
-                  '旧方式の入力分: ${store.name} '
+                  '前のやり方で入力された分: ${store.name} '
                   '${inventoryIntValue(legacy[store.id])} 個（修正）',
                 ),
               ),
@@ -706,7 +706,7 @@ class _StockCountDialogState extends State<_StockCountDialog> {
             controller: _count,
             keyboardType: TextInputType.number,
             autofocus: true,
-            decoration: const InputDecoration(labelText: '手元にある数'),
+            decoration: const InputDecoration(labelText: '店にある数'),
           ),
           TextField(
             controller: _reason,
