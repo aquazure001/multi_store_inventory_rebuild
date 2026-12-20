@@ -181,8 +181,8 @@ void main() {
       await show(tester, superAdmin: true);
       expect(find.text('100　美容液'), findsOneWidget);
       expect(find.text('200　乳液'), findsOneWidget);
-      expect(find.textContaining('2期間'), findsOneWidget);
-      expect(find.textContaining('受付期間 ', findRichText: false), findsWidgets);
+      expect(find.textContaining('2回に分けて受付'), findsOneWidget);
+      expect(find.textContaining('に受け付けた分', findRichText: false), findsWidgets);
       expect(find.textContaining('　2件'), findsOneWidget);
       expect(find.textContaining('2商品 / 4件'), findsOneWidget);
     });
@@ -300,7 +300,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, 1);
     expect(find.textContaining('保存できませんでした'), findsOneWidget);
-    expect(find.textContaining('必要数 5 個'), findsOneWidget);
+    expect(find.textContaining('あと 5 個の発注が必要'), findsOneWidget);
     expect(data().alerts(DateTime.now()).single.isFullScreen, isTrue);
   });
 }

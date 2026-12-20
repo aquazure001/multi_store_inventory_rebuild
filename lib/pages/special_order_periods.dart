@@ -80,7 +80,7 @@ Future<String?> _setLotOrderArrived({
   });
 }
 
-/// 手元の数の訂正（統括管理者）。入荷済み累計は「お渡し済み + 手元の数」になる。
+/// 店にある数の訂正（統括管理者）。入荷済み累計は「お渡し済み + 店にある数」になる。
 /// 表示していた値から変わっていた場合は保存しない。
 Future<String?> _saveStockCount({
   required SpecialOrderData data,
@@ -143,7 +143,7 @@ Future<String?> _undoStockCount({
     final next =
         inventoryIntValue(lot?['remaining']) -
         ((entry['delta'] as num?)?.toInt() ?? 0);
-    if (next < 0) return '数が足りないため取り消せません。手元の数を入力し直してください。';
+    if (next < 0) return '数が足りないため取り消せません。店にある数を入力し直してください。';
     tx.set(ref, {
       lotsField: {
         productKey: {
@@ -370,7 +370,7 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
     final diff = actual - demand.stock;
     final ok = await _confirm(
       'この数に直しますか？',
-      '手元の数: ${demand.stock} 個 → $actual 個（${diff >= 0 ? '+' : ''}$diff）\n'
+      '店にある数: ${demand.stock} 個 → $actual 個（${diff >= 0 ? '+' : ''}$diff）\n'
           '在庫: ${demand.spare} 個 → ${after.spare} 個\n'
           '必要数: ${demand.required} 個 → ${after.required} 個',
     );
@@ -382,7 +382,7 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
         actual: actual,
         reason: reason,
       ),
-      '手元の数を直しました',
+      '店にある数を直しました',
     );
   }
 
@@ -508,8 +508,8 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
           ),
           Text(
             '希望 ${sum((o) => !o.isLost)} 個　発注した数 $ordered 個　'
-            '未定 ${sum((o) => o.lottery == 'undecided')}　'
-            '当選 ${sum((o) => o.lottery == 'won')}　'
+            '抽選: 未定 ${sum((o) => o.lottery == 'undecided')}・'
+            '当選 ${sum((o) => o.lottery == 'won')}・'
             '不当選 ${sum((o) => o.isLost)}　'
             '取り分け ${sum((o) => o.reserved)}　'
             'お渡し ${sum((o) => o.delivered)}　'
@@ -578,12 +578,12 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             Text(
-              '内訳: 未お渡しの希望 ${demand.undelivered}　手元 ${demand.stock}　'
-              '届き待ち ${demand.incoming}',
+              '内訳: まだ渡していない希望 ${demand.undelivered}個　店にある数 ${demand.stock}個　'
+              '発注済みでまだ届いていない数 ${demand.incoming}個',
               style: const TextStyle(fontSize: 12),
             ),
             Text(
-              '必要数 ${demand.required} 個　→　発注 ${demand.requiredLots} ロット'
+              'あと ${demand.required} 個の発注が必要　→　${demand.requiredLots} ロット'
               '（1ロット ${demand.lotSize} 個）',
               style: TextStyle(
                 fontWeight: FontWeight.bold,
@@ -627,7 +627,7 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
                 ),
                 TextButton(
                   onPressed: _busy ? null : () => _correctStock(demand),
-                  child: const Text('手元の数を直す'),
+                  child: const Text('店にある数を直す'),
                 ),
               ],
             ),
@@ -694,7 +694,7 @@ class _StockCountDialogState extends State<_StockCountDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('手元の数を直す'),
+      title: const Text('店にある数を直す'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

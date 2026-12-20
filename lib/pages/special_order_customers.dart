@@ -405,9 +405,9 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
     final ids = orders.map((o) => o.id).toSet();
     final chosen = ids.where(_selected.contains).length;
     final title = period == null
-        ? '受付期間: 登録なし'
-        : '受付期間 ${_fmtMd(period.salesStart)}〜${_fmtMd(period.salesEnd)}'
-              '　到着 ${_fmtMd(period.arrival)}';
+        ? '受付期間が未登録の分'
+        : '${_fmtMd(period.salesStart)}〜${_fmtMd(period.salesEnd)} に受け付けた分'
+              '（届く予定 ${_fmtMd(period.arrival)}）';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -483,9 +483,9 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '$group　${orders.length}件・$qty個'
-              '${ids.length > 1 ? '・${ids.length}期間' : ''}'
-              '　取り分け $reserved／お渡し $delivered／希望 $qty',
+              '$group　希望 ${orders.length}件・$qty個'
+              '${ids.length > 1 ? '（${ids.length}回に分けて受付）' : ''}'
+              '　うち 取り分け済み $reserved個・お渡し済み $delivered個',
               style: const TextStyle(fontSize: 12),
             ),
             const SizedBox(height: 4),
