@@ -110,7 +110,7 @@ void main() {
     expect(data(lost: true).alerts(DateTime.now()), isEmpty);
   });
 
-  group('顧客リストは商品ごと・クールごとにまとめる', () {
+  group('顧客リストは商品ごと・受付期間ごとにまとめる', () {
     SpecialOrderData grouped() {
       final today = jstDate(DateTime.now());
       Map<String, dynamic> item(
@@ -177,12 +177,12 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('商品の見出しと、クールごとの見出しが出る', (tester) async {
+    testWidgets('商品の見出しと、受付期間ごとの見出しが出る', (tester) async {
       await show(tester, superAdmin: true);
       expect(find.text('100　美容液'), findsOneWidget);
       expect(find.text('200　乳液'), findsOneWidget);
-      expect(find.textContaining('2クール'), findsOneWidget);
-      expect(find.textContaining('クール ', findRichText: false), findsWidgets);
+      expect(find.textContaining('2期間'), findsOneWidget);
+      expect(find.textContaining('受付期間 ', findRichText: false), findsWidgets);
       expect(find.textContaining('　2件'), findsOneWidget);
       expect(find.textContaining('2商品 / 4件'), findsOneWidget);
     });
@@ -203,7 +203,7 @@ void main() {
       expect(find.text('取り分け済みを未に戻す'), findsOneWidget);
     });
 
-    testWidgets('クールの見出しの印で、そのクールを全部選ぶ', (tester) async {
+    testWidgets('受付期間の見出しの印で、その受付期間を全部選ぶ', (tester) async {
       await show(tester, superAdmin: true);
       final headers = find.byWidgetPredicate(
         (w) => w is Checkbox && w.tristate,

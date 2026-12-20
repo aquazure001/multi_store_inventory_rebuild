@@ -29,7 +29,7 @@ bool _matchesStatus(CustomerOrder order, String filter) {
 
 String _fmtMd(DateTime d) => '${d.month}/${d.day}';
 
-/// 1件分の表示（商品とクールの下に並べる）。操作できる内容は [isSuperAdmin] で変わる。
+/// 1件分の表示（商品と受付期間の下に並べる）。操作できる内容は [isSuperAdmin] で変わる。
 class CustomerOrderRow extends StatelessWidget {
   const CustomerOrderRow({
     super.key,
@@ -175,7 +175,7 @@ class CustomerOrderRow extends StatelessWidget {
   }
 }
 
-/// 顧客リスト。商品ごと、その中をクール（発注期間）ごとにまとめて並べる。
+/// 顧客リスト。商品ごと、その中を受付期間（発注期間）ごとにまとめて並べる。
 class CustomerOrderList extends StatefulWidget {
   const CustomerOrderList({
     super.key,
@@ -400,13 +400,13 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
     onDelete: () => _delete(order),
   );
 
-  /// 1つのクール（発注期間）の見出しと、その分の希望。
+  /// 1つの受付期間（発注期間）の見出しと、その分の希望。
   Widget _cool(SpecialOrderItem? period, List<CustomerOrder> orders) {
     final ids = orders.map((o) => o.id).toSet();
     final chosen = ids.where(_selected.contains).length;
     final title = period == null
-        ? 'クール: 期間の登録なし'
-        : 'クール ${_fmtMd(period.salesStart)}〜${_fmtMd(period.salesEnd)}'
+        ? '受付期間: 登録なし'
+        : '受付期間 ${_fmtMd(period.salesStart)}〜${_fmtMd(period.salesEnd)}'
               '　到着 ${_fmtMd(period.arrival)}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -453,7 +453,7 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
     final delivered = orders
         .where((o) => o.delivered)
         .fold(0, (a, o) => a + o.qty);
-    // クールごと。期間の開始日順で、期間が見つからない分は最後。
+    // 受付期間ごと。期間の開始日順で、期間が見つからない分は最後。
     final byPeriod = <String, List<CustomerOrder>>{};
     for (final o in orders) {
       byPeriod.putIfAbsent(widget.data.periodIdOf(o), () => []).add(o);
@@ -484,7 +484,7 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
           children: [
             Text(
               '$group　${orders.length}件・$qty個'
-              '${ids.length > 1 ? '・${ids.length}クール' : ''}'
+              '${ids.length > 1 ? '・${ids.length}期間' : ''}'
               '　取り分け $reserved／お渡し $delivered／希望 $qty',
               style: const TextStyle(fontSize: 12),
             ),
@@ -761,7 +761,7 @@ class _CustomerOrderDialogState extends State<_CustomerOrderDialog> {
     Navigator.of(context).pop(result);
   }
 
-  /// 受付日から自動で決まるクールの案内と、同じクールでの重複の確認。
+  /// 受付日から自動で決まる受付期間の案内と、同じ受付期間での重複の確認。
   List<Widget> _periodNotes() {
     final key = _product;
     if (key == null || !widget.data.products.containsKey(key)) return const [];
@@ -774,10 +774,10 @@ class _CustomerOrderDialogState extends State<_CustomerOrderDialog> {
     String range(OrderPeriod p) =>
         '${p.start.month}/${p.start.day}〜${p.end.month}/${p.end.day}';
     final message = active != null
-        ? 'この受付日は、クール ${range(active)}（到着 ${active.arrival.month}/${active.arrival.day}）に入ります。'
+        ? 'この受付日は、受付期間 ${range(active)}（到着 ${active.arrival.month}/${active.arrival.day}）に入ります。'
         : (next != null
-              ? 'いまは受付期間外です。次のクール ${range(next)} の分として受け付けます。'
-              : 'いまは受付期間外で、次のクールが未登録です。統括管理者が発注期間を登録するまで、期間なしで受け付けます。');
+              ? 'いまは受付期間外です。次の受付期間 ${range(next)} の分として受け付けます。'
+              : 'いまは受付期間外で、次の受付期間が未登録です。統括管理者が発注期間を登録するまで、期間なしで受け付けます。');
     final code = _code.text.trim();
     final same = code.isEmpty
         ? const <CustomerOrder>[]
@@ -805,8 +805,8 @@ class _CustomerOrderDialogState extends State<_CustomerOrderDialog> {
         note(message, active != null ? Colors.green : Colors.orange),
       if (same.isNotEmpty)
         note(
-          'この顧客は、同じクールで登録済みです（${same.fold(0, (a, o) => a + o.qty)}個・'
-          '${_fmtDateTime(same.first.receivedAt)}）。続けると同じクールに${same.length + 1}件になります。',
+          'この顧客は、同じ受付期間で登録済みです（${same.fold(0, (a, o) => a + o.qty)}個・'
+          '${_fmtDateTime(same.first.receivedAt)}）。続けると同じ受付期間に${same.length + 1}件になります。',
           Colors.deepOrange,
         ),
     ];
