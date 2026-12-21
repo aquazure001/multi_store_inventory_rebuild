@@ -56,7 +56,19 @@ class _UserLoaderState extends State<_UserLoader> {
 
       // 新システムの users/{uid} を確認
       final userDoc = await fs.collection('users').doc(user.uid).get();
-      if (userDoc.exists) {
+      final brokenUser =
+          userDoc.exists &&
+          (userDoc.data()?['orgId'] ?? '').toString().isNotEmpty &&
+          (userDoc.data()?['role'] ?? '').toString().isEmpty;
+      if (brokenUser) {
+        // 組織はあるのに役割（role）が無い古い記録は、ルール上どの更新も通らず
+        // ニックネーム設定で行き止まりになる。本人の記録を消して組織の設定へ戻す。
+        await userDoc.reference.delete();
+        AppSession.orgId = '';
+        AppSession.role = '';
+        AppSession.nickname = '';
+        AppSession.storeIds = <String>[];
+      } else if (userDoc.exists) {
         final data = userDoc.data()!;
         AppSession.orgId = (data['orgId'] ?? '').toString();
         AppSession.role = (data['role'] ?? '').toString();
