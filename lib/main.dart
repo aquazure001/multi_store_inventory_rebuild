@@ -37,6 +37,7 @@ part 'pages/special_order_alert.dart';
 part 'pages/special_order_customers.dart';
 part 'pages/special_order_data.dart';
 part 'pages/special_order_page.dart';
+part 'pages/special_order_schedule.dart';
 part 'pages/special_order_periods.dart';
 part 'pages/special_order_paste.dart';
 part 'pages/store_inventory_page.dart';

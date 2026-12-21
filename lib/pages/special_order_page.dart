@@ -1442,6 +1442,18 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
       onPressed: _load,
     );
 
+    final schedule = IconButton(
+      icon: const Icon(Icons.event_note),
+      tooltip: '発注スケジュール（商品ごとの受付期間・届く予定）',
+      onPressed: _data == null
+          ? null
+          : () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => SpecialOrderSchedulePage(data: _data!),
+              ),
+            ),
+    );
+
     if (widget.showExpiredOnly && isSuperAdmin) {
       return Scaffold(
         appBar: AppBar(title: const Text('販売終了'), actions: [refresh]),
@@ -1455,7 +1467,10 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     if (!isSuperAdmin) {
       return Scaffold(
         backgroundColor: const Color(0xFFFFF7FF),
-        appBar: AppBar(title: const Text('特別発注・新商品発注'), actions: [refresh]),
+        appBar: AppBar(
+          title: const Text('特別発注・新商品発注'),
+          actions: [schedule, refresh],
+        ),
         body: customers,
         floatingActionButton: FloatingActionButton(
           onPressed: _addCustomerOrder,
@@ -1502,6 +1517,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
                   tooltip: '既存分を商品・テスターへ反映',
                   onPressed: _reflectExistingItemsToMasters,
                 ),
+                schedule,
                 refresh,
               ],
             ),

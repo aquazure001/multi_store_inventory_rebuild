@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:multi_store_inventory_rebuild/core/special_order_logic.dart';
 import 'package:multi_store_inventory_rebuild/main.dart';
 
@@ -302,5 +303,81 @@ void main() {
     expect(find.textContaining('保存できませんでした'), findsOneWidget);
     expect(find.textContaining('あと 5 個の発注が必要'), findsOneWidget);
     expect(data().alerts(DateTime.now()).single.isFullScreen, isTrue);
+  });
+
+  group('発注スケジュール', () {
+    SpecialOrderData schedule() {
+      final today = jstDate(DateTime.now());
+      Map<String, dynamic> item(
+        String id,
+        String type,
+        String code,
+        String name,
+        int startOffset,
+        int endOffset,
+        int arrivalOffset,
+      ) => {
+        'id': id,
+        'type': type,
+        'name': name,
+        'code': code,
+        'salesStart': day(today.add(Duration(days: startOffset))),
+        'salesEnd': day(today.add(Duration(days: endOffset))),
+        'arrival': day(today.add(Duration(days: arrivalOffset))),
+      };
+      return SpecialOrderData({
+        'items': [
+          item('a', '新規発注', '200', '乳液', -3, 5, 15),
+          item('b', '新規発注', '100', '美容液', 10, 20, 30),
+          item('c', '特別発注', '300', '化粧水', -30, -20, -10),
+        ],
+      }, []);
+    }
+
+    test('種類・商品コードの順に並び、状態は日付から決まる', () {
+      final rows = buildScheduleRows(schedule(), jstDate(DateTime.now()));
+      expect([for (final r in rows) r.code], ['100', '200', '300']);
+      expect([for (final r in rows) r.state], [1, 0, 2]);
+    });
+
+    testWidgets('初めは「受付中」と「これから」だけ。終わった分は札で足せる', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 1600));
+      await tester.pumpWidget(
+        MaterialApp(home: SpecialOrderSchedulePage(data: schedule())),
+      );
+      expect(find.text('美容液'), findsOneWidget);
+      expect(find.text('乳液'), findsOneWidget);
+      expect(find.text('化粧水'), findsNothing);
+      await tester.tap(find.widgetWithText(FilterChip, '終わった'));
+      await tester.pump();
+      expect(find.text('化粧水'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ChoiceChip, '特別発注'));
+      await tester.pump();
+      expect(find.text('乳液'), findsNothing);
+      expect(find.text('化粧水'), findsOneWidget);
+    });
+
+    test('PDFが作れる（A4横・複数行）', () async {
+      final rows = buildScheduleRows(schedule(), jstDate(DateTime.now()));
+      final bytes = await buildSchedulePdf(
+        rows,
+        regular: pw.Font.helvetica(),
+        bold: pw.Font.helveticaBold(),
+        madeOn: '2026/12/21',
+        condition: 'test',
+      );
+      expect(String.fromCharCodes(bytes.take(4)), '%PDF');
+    });
+
+    testWidgets('カレンダーに切り替えても商品名が出る', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 1600));
+      await tester.pumpWidget(
+        MaterialApp(home: SpecialOrderSchedulePage(data: schedule())),
+      );
+      await tester.tap(find.text('カレンダー'));
+      await tester.pump();
+      expect(find.text('乳液'), findsOneWidget);
+      expect(find.text('美容液'), findsOneWidget);
+    });
   });
 }
