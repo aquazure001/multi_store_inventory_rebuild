@@ -1209,9 +1209,8 @@ CalendarRoundPlan calendarRoundPlan(
   final winR = offset + viewW;
   final barVisible = barRight >= winL && barLeft <= winR;
   final boxVisible = boxRight >= winL && boxLeft <= winR;
-  // 帯と箱の間（点線）が画面にかかる。
-  final gapVisible = barRight <= winR && boxLeft >= winL;
-  final visible = barVisible || boxVisible || gapVisible;
+  // 帯も箱も見えない回は、点線だけがかかっていても出さない（文字だけ残るため）。
+  final visible = barVisible || boxVisible;
   final tw = textWidth(
     '受付 ${r.start.month}/${r.start.day}〜${r.end.month}/${r.end.day}',
   );

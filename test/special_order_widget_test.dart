@@ -1039,6 +1039,62 @@ void main() {
         expect(find.byKey(ValueKey('cal-dash-$k-3')), findsNothing);
       });
 
+      testWidgets('帯も箱も見えない回は、受付期間の文字も出さない', (tester) async {
+        final today = jstDate(DateTime.now());
+        Map<String, dynamic> item(String id, int from, int to, int arrive) => {
+          'id': id,
+          'type': '新規発注',
+          'name': '美容液',
+          'code': '100',
+          'salesStart': day(today.add(Duration(days: from))),
+          'salesEnd': day(today.add(Duration(days: to))),
+          'arrival': day(today.add(Duration(days: arrive))),
+        };
+        final data = SpecialOrderData({
+          'items': [
+            // 帯は画面の左の外、箱は右の外（間の点線だけが画面を横切る）。
+            item('e', -45, -35, 80),
+            item('b', -3, 4, 20),
+          ],
+        }, []);
+        await tester.binding.setSurfaceSize(const Size(900, 1200));
+        await tester.pumpWidget(
+          MaterialApp(home: SpecialOrderSchedulePage(data: data)),
+        );
+        await tester.tap(find.text('カレンダー'));
+        await tester.pump();
+        final k = buildScheduleProducts(data, today).single.productKey;
+        // 並びは開始日順: 0=見えない回、1=今の回。
+        expect(find.byKey(ValueKey('cal-bar-$k-0')), findsNothing);
+        expect(find.byKey(ValueKey('cal-box-$k-0')), findsNothing);
+        expect(find.byKey(ValueKey('cal-dash-$k-0')), findsNothing);
+        expect(find.byKey(ValueKey('cal-range-$k-0')), findsNothing);
+        // 今の回は出ている。
+        expect(find.byKey(ValueKey('cal-bar-$k-1')), findsOneWidget);
+        expect(find.byKey(ValueKey('cal-range-$k-1')), findsOneWidget);
+        // 横にスクロールしても、見えない回の文字だけが残ることはない。
+        final scroll = find.byType(SingleChildScrollView).last;
+        for (final dx in [-300.0, -300.0, 900.0]) {
+          await tester.drag(scroll, Offset(dx, 0));
+          await tester.pump();
+          for (var i = 0; i < 2; i++) {
+            final hasText = find
+                .byKey(ValueKey('cal-range-$k-$i'))
+                .evaluate()
+                .isNotEmpty;
+            final hasBar = find
+                .byKey(ValueKey('cal-bar-$k-$i'))
+                .evaluate()
+                .isNotEmpty;
+            final hasBox = find
+                .byKey(ValueKey('cal-box-$k-$i'))
+                .evaluate()
+                .isNotEmpty;
+            if (hasText) expect(hasBar || hasBox, isTrue, reason: '回$i');
+          }
+        }
+      });
+
       testWidgets('画面の左の外にある過去の未渡しは、商品名の下にまとめて出す', (tester) async {
         await showOff(tester);
         final p = buildScheduleProducts(
