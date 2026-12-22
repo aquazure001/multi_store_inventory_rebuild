@@ -175,7 +175,11 @@ class ProductPeriodCard extends StatefulWidget {
     required this.onEditLegacy,
     this.saveLotOrder = _saveLotOrder,
     this.saveStockCount = _saveStockCount,
+    this.showPeriodList = true,
   });
+
+  /// false にすると、商品の中の期間の一覧を出さない（回ごとの帯で見せるとき）。
+  final bool showPeriodList;
 
   final Future<String?> Function({
     required SpecialOrderData data,
@@ -440,19 +444,26 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
     );
   }
 
-  /// 期間に記録がない発注は、発注日の時点で始まっていた最後の期間に入れる。
-  String _periodOfLotOrder(_LotOrderEntry entry, List<SpecialOrderItem> items) {
+  /// 発注に記録された回。記録がなければ null（推測で割り当てない）。
+  SpecialOrderItem? _savedPeriodOf(_LotOrderEntry entry) {
     final raw =
         (widget.data.raw[widget.data.lotOrdersField(widget.productKey)]
             as Map?)?[entry.id];
     final saved = (raw is Map ? raw['periodId'] ?? '' : '').toString();
-    if (items.any((i) => i.id == saved)) return saved;
-    final day = jstDate(entry.orderedAt);
-    var found = items.first.id;
-    for (final item in items) {
-      if (!calendarDate(item.salesStart).isAfter(day)) found = item.id;
-    }
-    return found;
+    if (saved.isEmpty) return null;
+    return widget.data.products[widget.productKey]
+        ?.where((i) => i.id == saved)
+        .firstOrNull;
+  }
+
+  /// 「11/15発注｜12/1〜12/15受付分」。回が分からなければ「回の指定なし」。
+  String _entryLabel(_LotOrderEntry entry) {
+    final period = _savedPeriodOf(entry);
+    final round = period == null
+        ? '回の指定なし'
+        : '${_fmtMd(period.salesStart)}〜${_fmtMd(period.salesEnd)}受付分';
+    return '${entry.orderedAt.month}/${entry.orderedAt.day}発注｜$round　'
+        '${entry.qty}個　${entry.isArrived ? '届いた' : 'まだ届いていない'}';
   }
 
   Widget _periodTile(
@@ -469,7 +480,7 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
         orders.where(test).fold(0, (total, o) => total + o.qty);
     final ordered = widget.data
         .lotOrdersOf(widget.productKey)
-        .where((o) => _periodOfLotOrder(o, items) == item.id)
+        .where((o) => _savedPeriodOf(o)?.id == item.id)
         .fold(0, (total, o) => total + o.qty);
     final start = calendarDate(item.salesStart);
     final end = calendarDate(item.salesEnd);
@@ -555,119 +566,211 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
     );
     final next = nextPeriod(widget.data.periodsOf(widget.productKey), today);
 
+    final needs = demand.required > 0;
+    final unspecified = lotOrders
+        .where((o) => _savedPeriodOf(o) == null)
+        .fold(0, (total, o) => total + o.qty);
+
+    final badge = needs
+        ? Container(
+            key: const ValueKey('need-badge'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.red.shade700,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              '要発注 ${demand.required}個',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          )
+        : Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.grey.shade400),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              '発注は不要',
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+            ),
+          );
+
     return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       shape: widget.highlighted
           ? RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
               side: BorderSide(color: Colors.red.shade700, width: 2),
             )
+          : needs
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: Colors.red.shade200),
+            )
           : null,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      child: ExpansionTile(
+        // 発注が必要な商品は開いておく。0個の商品は1行に縮めておく。
+        key: ValueKey('product_${widget.productKey}'),
+        initiallyExpanded: needs || widget.highlighted,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        title: Row(
           children: [
-            Text(
-              '${latest.name}（${latest.code}）',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-            ),
-            Text(
-              'あまり（お客様の希望がない分） ${demand.spare} 個'
-              '${demand.spareIncoming > 0 ? '（うち まだ届いていない ${demand.spareIncoming} 個）' : ''}',
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-            Text(
-              '内訳: まだ渡していない希望 ${demand.undelivered}個　店にある数 ${demand.stock}個　'
-              '発注済みでまだ届いていない数 ${demand.incoming}個',
-              style: const TextStyle(fontSize: 12),
-            ),
-            Text(
-              'あと ${demand.required} 個の発注が必要　→　${demand.requiredLots} ロット'
-              '（1ロット ${demand.lotSize} 個）',
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: demand.required > 0 ? Colors.red.shade700 : null,
+            Expanded(
+              child: Text(
+                '${latest.name}（${latest.code}）',
+                style: TextStyle(
+                  fontWeight: needs ? FontWeight.bold : FontWeight.normal,
+                  fontSize: needs ? 16 : 14,
+                ),
               ),
             ),
-            if (demand.required > 0 && waiting == null)
-              Text(
-                next == null
-                    ? '発注期間を登録してください'
-                    : '${next.start.month}/${next.start.day}から発注できます',
-                style: TextStyle(color: Colors.orange.shade800),
+            badge,
+          ],
+        ),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'あと ${demand.required} 個の発注が必要　→　${demand.requiredLots} ロット'
+            '（1ロット ${demand.lotSize} 個）',
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: needs ? Colors.red.shade700 : null,
+            ),
+          ),
+          if (needs && waiting == null)
+            Text(
+              next == null
+                  ? '発注期間を登録してください'
+                  : '${next.start.month}/${next.start.day}から発注できます',
+              style: TextStyle(color: Colors.orange.shade800),
+            ),
+          PageStorage(
+            // 外側の開閉の記憶と混ざらないように分ける。
+            bucket: PageStorageBucket(),
+            child: Theme(
+              data: Theme.of(
+                context,
+              ).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: const Text('くわしい数（内訳）', style: TextStyle(fontSize: 12)),
+                expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                childrenPadding: const EdgeInsets.only(bottom: 6),
+                children: [
+                  Text(
+                    'あまり（お客様の希望がない分） ${demand.spare} 個'
+                    '${demand.spareIncoming > 0 ? '（うち まだ届いていない ${demand.spareIncoming} 個）' : ''}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    '内訳: まだ渡していない希望 ${demand.undelivered}個　店にある数 ${demand.stock}個　'
+                    '発注済みでまだ届いていない数 ${demand.incoming}個',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ],
               ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                SizedBox(
-                  width: 120,
-                  child: TextField(
-                    controller: _lotCount,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: 'ロット数',
-                      hintText: '${demand.requiredLots}',
-                      floatingLabelBehavior: FloatingLabelBehavior.always,
-                      isDense: true,
-                      border: const OutlineInputBorder(),
-                    ),
+            ),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 120,
+                child: TextField(
+                  controller: _lotCount,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'ロット数',
+                    hintText: '${demand.requiredLots}',
+                    floatingLabelBehavior: FloatingLabelBehavior.always,
+                    isDense: true,
+                    border: const OutlineInputBorder(),
                   ),
                 ),
-                ElevatedButton(
-                  onPressed: _busy ? null : () => _order(demand),
-                  child: const Text('発注した'),
+              ),
+              ElevatedButton(
+                onPressed: _busy ? null : () => _order(demand),
+                child: const Text('発注した'),
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'その他の操作',
+                enabled: !_busy,
+                onSelected: (v) => v == 'lot'
+                    ? _saveLotSize(demand.lotSize)
+                    : _correctStock(demand),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'lot', child: Text('1ロット個数を変更')),
+                  PopupMenuItem(value: 'stock', child: Text('店にある数を直す')),
+                ],
+              ),
+            ],
+          ),
+          for (final entry in [...pending, ...arrived])
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _entryLabel(entry),
+                    style: const TextStyle(fontSize: 12),
+                  ),
                 ),
-                TextButton(
-                  onPressed: _busy ? null : () => _saveLotSize(demand.lotSize),
-                  child: const Text('1ロット個数を変更'),
-                ),
-                TextButton(
-                  onPressed: _busy ? null : () => _correctStock(demand),
-                  child: const Text('店にある数を直す'),
+                if (!entry.isArrived)
+                  TextButton(
+                    onPressed: _busy ? null : () => _arrive(entry, true),
+                    child: const Text('届いた'),
+                  ),
+                PopupMenuButton<String>(
+                  tooltip: 'その他の操作',
+                  enabled: !_busy,
+                  iconSize: 18,
+                  onSelected: (v) => v == 'cancel'
+                      ? _cancelOrder(entry)
+                      : _arrive(entry, false),
+                  itemBuilder: (_) => [
+                    if (!entry.isArrived)
+                      const PopupMenuItem(value: 'cancel', child: Text('発注取消'))
+                    else
+                      const PopupMenuItem(
+                        value: 'undo',
+                        child: Text('届いたを取り消す'),
+                      ),
+                  ],
                 ),
               ],
             ),
-            for (final entry in [...pending, ...arrived])
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${_fmtDateTime(entry.orderedAt)}　${entry.qty} 個　'
-                      '${entry.isArrived ? '届いた' : 'まだ届いていない'}',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
-                  if (!entry.isArrived) ...[
-                    TextButton(
-                      onPressed: _busy ? null : () => _arrive(entry, true),
-                      child: const Text('届いた'),
-                    ),
-                    TextButton(
-                      onPressed: _busy ? null : () => _cancelOrder(entry),
-                      child: const Text('発注取消'),
-                    ),
-                  ] else
-                    TextButton(
-                      onPressed: _busy ? null : () => _arrive(entry, false),
-                      child: const Text('届いたを取り消す'),
-                    ),
-                ],
-              ),
-            for (final (i, entry)
-                in _adjustments.take(_showPast ? 20 : 1).indexed)
-              _adjustmentRow(entry, i == 0 && entry.value['undoneAt'] == null),
+          if (unspecified > 0)
+            Text(
+              '回の指定なし: 発注 $unspecified個（古い記録で、どの回か分かりません）',
+              style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+            ),
+          for (final (i, entry)
+              in _adjustments.take(_showPast ? 20 : 1).indexed)
+            _adjustmentRow(entry, i == 0 && entry.value['undoneAt'] == null),
+          if (widget.showPeriodList) ...[
             const Divider(),
             for (final item in visible) _periodTile(item, items, today),
-            TextButton(
-              onPressed: () => setState(() => _showPast = !_showPast),
-              child: Text(_showPast ? '終了した期間と履歴を隠す' : '終了した期間と履歴も表示'),
-            ),
           ],
-        ),
+          TextButton(
+            onPressed: () => setState(() => _showPast = !_showPast),
+            child: Text(
+              widget.showPeriodList
+                  ? (_showPast ? '終了した期間と履歴を隠す' : '終了した期間と履歴も表示')
+                  : (_showPast ? '以前の履歴を隠す' : '以前の履歴も表示'),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -41,6 +41,11 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
 
   // 発注期間タブの種類の絞り込み。null はすべて。
   String? _group;
+  String? _roundTab; // RoundState の名前。null=自動
+  bool _byRound = true;
+  CustomerFocus? _focus; // 顧客リストで移る先
+  int _focusSeq = 0;
+  TabController? _tabCtl;
 
   List<SpecialOrderItem> get _items => _data?.items ?? const [];
 
@@ -82,6 +87,21 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     }
+  }
+
+  /// 発注期間・スケジュールから、顧客リストのお客様のカードへ移る。
+  void _focusOrders(
+    List<CustomerOrder> orders,
+    void Function(BuildContext context)? reopen,
+  ) {
+    setState(
+      () => _focus = CustomerFocus(
+        ids: [for (final o in orders) o.id],
+        nonce: ++_focusSeq,
+        reopen: reopen,
+      ),
+    );
+    _tabCtl?.animateTo(0);
   }
 
   Future<SpecialOrderData> _loadArchiveSource() async {
@@ -1330,26 +1350,104 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     final keys = all
         .where((k) => _group == null || data.groupOfProduct(k) == _group)
         .toList();
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 88),
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 4,
+
+    final today = jstDate(DateTime.now());
+    final rounds = [
+      for (final r in buildRounds(data, today))
+        if (r.items.any((i) => keys.contains(_productKeyOf(i)))) r,
+    ];
+    final counts = {
+      for (final s in RoundState.values)
+        s: rounds.where((r) => r.state == s).length,
+    };
+    // 要発注のある回の数。受付中・次回でなくても見落とさないように札に出す。
+    final alerts = {
+      for (final s in RoundState.values)
+        s: rounds
+            .where(
+              (r) =>
+                  r.state == s &&
+                  (roundMetrics(data, r, today, withRequired: true).required ??
+                          0) >
+                      0,
+            )
+            .length,
+    };
+    // 商品がいま発注する先の回（受付中、なければ次回、なければ最後の回）。
+    String homeItemId(String key) {
+      final periods = data.periodsOf(key);
+      final target = activePeriod(periods, today) ?? nextPeriod(periods, today);
+      return target?.id ?? data.products[key]!.last.id;
+    }
+
+    var tab =
+        _roundTab != null && RoundState.values.any((s) => s.name == _roundTab)
+        ? RoundState.values.byName(_roundTab!)
+        : defaultRoundState(rounds);
+
+    // 通知から開いたときは、その商品の回を開く。
+    if (_roundTab == null &&
+        focus != null &&
+        data.products.containsKey(focus)) {
+      final id = homeItemId(focus);
+      final r = rounds.where((r) => r.itemIds.contains(id)).firstOrNull;
+      if (r != null) tab = r.state;
+    }
+
+    final content = <Widget>[];
+    if (_byRound) {
+      for (final r in roundsInState(rounds, tab)) {
+        final inRound = [
+          for (final k in keys)
+            if (data.products[k]!.any((i) => r.itemIds.contains(i.id))) k,
+        ];
+        content.add(
+          RoundBand(
+            round: r,
+            today: today,
+            metrics: roundMetrics(data, r, today, withRequired: true),
+            pendingCount: roundHasPendingLink(r.state)
+                ? pendingCustomerCount(
+                    pendingOrders(data, _stores, itemIds: r.itemIds),
+                  )
+                : 0,
+            onPending: () => openPendingOrders(
+              context,
+              orders: pendingOrders(data, _stores, itemIds: r.itemIds),
+              stores: _stores,
+              onFocus: _focusOrders,
+            ),
             children: [
-              for (final entry in <String?, String>{
-                null: 'すべて',
-                ..._kGroupLabels,
-              }.entries)
-                if (entry.key == null ||
-                    all.any((k) => data.groupOfProduct(k) == entry.key))
-                  _groupChip(data, all, entry.key, entry.value),
+              for (final key in inRound)
+                if (r.itemIds.contains(homeItemId(key)))
+                  ProductPeriodCard(
+                    key: ValueKey('${r.key}|$key'),
+                    data: data,
+                    productKey: key,
+                    stores: _stores,
+                    highlighted: key == focus,
+                    showPeriodList: false,
+                    onEditPeriod: _editItem,
+                    onDuplicatePeriod: (item) => _addItem(template: item),
+                    onDeletePeriod: _deleteItem,
+                    onEditLegacy: _editHomeCareLegacyOrder,
+                  )
+                else
+                  _roundProductLine(data, key, r),
             ],
           ),
-        ),
-        for (final key in keys)
+        );
+      }
+    } else {
+      for (final key in keys) {
+        if (!rounds.any(
+          (r) =>
+              r.state == tab &&
+              data.products[key]!.any((i) => r.itemIds.contains(i.id)),
+        )) {
+          continue;
+        }
+        content.add(
           ProductPeriodCard(
             key: ValueKey(key),
             data: data,
@@ -1361,34 +1459,143 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
             onDeletePeriod: _deleteItem,
             onEditLegacy: _editHomeCareLegacyOrder,
           ),
+        );
+      }
+    }
+
+    return ListView(
+      // 右下の登録ボタンに隠れないよう、下に十分な余白を取る。
+      padding: const EdgeInsets.only(bottom: 140),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              RoundStateTabs(
+                selected: tab.name,
+                counts: counts,
+                alerts: alerts,
+                onSelected: (v) => setState(() => _roundTab = v),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    segments: const [
+                      ButtonSegment(value: true, label: Text('期間別')),
+                      ButtonSegment(value: false, label: Text('商品別')),
+                    ],
+                    selected: {_byRound},
+                    onSelectionChanged: (v) =>
+                        setState(() => _byRound = v.first),
+                  ),
+                  _groupButton(data, all),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (content.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(child: Text('この状態の回はありません')),
+          ),
+        ...content,
       ],
     );
   }
 
-  Widget _groupChip(
+  /// 発注の操作は別の回の帯で行う商品。この回での希望の数だけを1行で見せる。
+  Widget _roundProductLine(
     SpecialOrderData data,
-    List<String> all,
-    String? group,
-    String label,
+    String key,
+    OrderRound round,
   ) {
-    final inGroup = all.where(
-      (k) => group == null || data.groupOfProduct(k) == group,
-    );
-    // 今すぐ発注が必要な商品の数を、赤い丸で知らせる。
-    final urgent = inGroup.where((k) => data.demandOf(k).required > 0).length;
-    return ChoiceChip(
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('$label ${inGroup.length}'),
-          if (urgent > 0) ...[
-            const SizedBox(width: 6),
-            Badge(label: Text('$urgent'), backgroundColor: Colors.red),
-          ],
-        ],
+    final latest = data.products[key]!.last;
+    final orders = ordersInRound(data, round, data.ordersOf(key));
+    final wish = orders
+        .where((o) => !o.isLost)
+        .fold(0, (total, o) => total + o.qty);
+    final today = jstDate(DateTime.now());
+    final periods = data.periodsOf(key);
+    final target = activePeriod(periods, today) ?? nextPeriod(periods, today);
+    final home = target == null
+        ? null
+        : data.items.where((i) => i.id == target.id).firstOrNull;
+    final canLink = roundHasPendingLink(round.state);
+    return ListTile(
+      dense: true,
+      trailing: canLink ? const Icon(Icons.chevron_right) : null,
+      onTap: canLink
+          ? () => openPendingOrders(
+              context,
+              orders: pendingOrders(
+                data,
+                _stores,
+                itemIds: round.itemIds,
+                productKey: key,
+              ),
+              stores: _stores,
+              onFocus: _focusOrders,
+            )
+          : null,
+      title: Text('${latest.name}（${latest.code}）'),
+      subtitle: Text(
+        'この回の希望 $wish個'
+        '${home == null ? '' : '　発注は${roundNameOf(calendarDate(home.arrival))}で行います'}',
       ),
-      selected: _group == group,
-      onSelected: (_) => setState(() => _group = group),
+    );
+  }
+
+  /// 種類の絞り込み。1つのボタンに畳む。
+  Widget _groupButton(SpecialOrderData data, List<String> all) {
+    final entries = <String?, String>{null: 'すべて', ..._kGroupLabels}.entries
+        .where(
+          (e) =>
+              e.key == null || all.any((k) => data.groupOfProduct(k) == e.key),
+        )
+        .toList();
+    int countOf(String? g) =>
+        all.where((k) => g == null || data.groupOfProduct(k) == g).length;
+    // 今すぐ発注が必要な商品の数。選択肢にも添えて、見落とさないようにする。
+    int urgentOf(String? g) => all
+        .where(
+          (k) =>
+              (g == null || data.groupOfProduct(k) == g) &&
+              data.demandOf(k).required > 0,
+        )
+        .length;
+    final current = _group == null ? 'すべて' : (_kGroupLabels[_group] ?? 'すべて');
+    return PopupMenuButton<String?>(
+      key: const ValueKey('group-filter'),
+      tooltip: '種類で絞り込む',
+      onSelected: (g) => setState(() => _group = g),
+      itemBuilder: (_) => [
+        for (final e in entries)
+          CheckedPopupMenuItem<String?>(
+            value: e.key,
+            checked: _group == e.key,
+            child: Text(
+              '${e.value} ${countOf(e.key)}'
+              '${urgentOf(e.key) > 0 ? '（要発注あり ${urgentOf(e.key)}）' : ''}',
+            ),
+          ),
+      ],
+      child: IgnorePointer(
+        child: OutlinedButton.icon(
+          onPressed: () {},
+          icon: const Icon(Icons.filter_list, size: 18),
+          label: Text('種類: $current'),
+        ),
+      ),
     );
   }
 
@@ -1449,7 +1656,11 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
           ? null
           : () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (_) => SpecialOrderSchedulePage(data: _data!),
+                builder: (_) => SpecialOrderSchedulePage(
+                  data: _data!,
+                  stores: _stores,
+                  onFocusOrders: _focusOrders,
+                ),
               ),
             ),
     );
@@ -1462,7 +1673,8 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     }
 
     final customers = _body(
-      (data) => CustomerOrderList(data: data, stores: _stores),
+      (data) =>
+          CustomerOrderList(data: data, stores: _stores, focus: _focus),
     );
     if (!isSuperAdmin) {
       return Scaffold(
@@ -1486,6 +1698,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
       child: Builder(
         builder: (context) {
           final tabs = DefaultTabController.of(context);
+          _tabCtl = tabs;
           return Scaffold(
             backgroundColor: const Color(0xFFFFF7FF),
             appBar: AppBar(

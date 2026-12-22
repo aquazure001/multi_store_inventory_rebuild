@@ -143,9 +143,16 @@ class _FullScreenAdDialogState extends State<_FullScreenAdDialog> {
 // ─────────────────────────────────────────────
 
 class AdInlineCardWidget extends StatefulWidget {
-  const AdInlineCardWidget({super.key, this.compact = false});
+  const AdInlineCardWidget({
+    super.key,
+    this.compact = false,
+    this.oneLine = false,
+  });
 
   final bool compact;
+
+  /// 1行だけの細い表示（画像なし）。
+  final bool oneLine;
 
   @override
   State<AdInlineCardWidget> createState() => _AdInlineCardWidgetState();
@@ -183,6 +190,39 @@ class _AdInlineCardWidgetState extends State<AdInlineCardWidget> {
     final ads = AppSession.distributedAds;
     if (ads.isEmpty) return const SizedBox.shrink();
     final ad = ads[_index % ads.length];
+
+    if (widget.oneLine) {
+      return InkWell(
+        onTap: ad.url.isNotEmpty ? () => _openLink(ad.url) : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.campaign_outlined,
+                size: 16,
+                color: Colors.deepPurple,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  'お知らせ　${ad.message.isEmpty ? ad.orgName : ad.message}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              if (ad.url.isNotEmpty)
+                Icon(
+                  Icons.chevron_right,
+                  size: 16,
+                  color: Colors.grey.shade500,
+                ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Card(
       color: Colors.white,
