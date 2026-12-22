@@ -1095,6 +1095,100 @@ void main() {
         }
       });
 
+      testWidgets('初期表示で右端に寄っても、見えない回の受付期間の文字だけが残らない', (tester) async {
+        // 実データに近い並び: 最後の「届く日」が今日の近くで、スクロール幅の余りが小さい。
+        final today = jstDate(DateTime.now());
+        Map<String, dynamic> item(
+          String id,
+          String name,
+          int from,
+          int to,
+          int arrive,
+        ) => {
+          'id': id,
+          'type': '新規発注',
+          'name': name,
+          'code': name,
+          'salesStart': day(today.add(Duration(days: from))),
+          'salesEnd': day(today.add(Duration(days: to))),
+          'arrival': day(today.add(Duration(days: arrive))),
+        };
+        // 未渡しのお客様がいる回は、終了にならず、カレンダーに出る。
+        CustomerOrder order(String id, String itemId, String name) =>
+            CustomerOrder(id, {
+              'lotKey': specialOrderNewProductLotKey(name, name),
+              'itemId': itemId,
+              'itemCode': name,
+              'itemName': name,
+              'customerCode': 'K$id',
+              'storeId': 's1',
+              'qty': 1,
+              'lottery': 'undecided',
+            });
+        final data = SpecialOrderData(
+          {
+            'items': [
+              item('c', 'セットC', -41, -33, -25),
+              item('d', 'セットD', -41, -33, -25),
+              item('x', '美容液', -10, -3, 3),
+            ],
+          },
+          [order('1', 'c', 'セットC'), order('2', 'd', 'セットD')],
+        );
+        await tester.binding.setSurfaceSize(const Size(700, 1200));
+        await tester.pumpWidget(
+          MaterialApp(home: SpecialOrderSchedulePage(data: data)),
+        );
+        await tester.tap(find.text('カレンダー'));
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+        final viewport = tester.getRect(
+          find.byType(SingleChildScrollView).last,
+        );
+        for (final f
+            in find
+                .byWidgetPredicate(
+                  (w) =>
+                      w.key is ValueKey &&
+                      (w.key as ValueKey).value.toString().startsWith(
+                        'cal-range-',
+                      ),
+                )
+                .evaluate()) {
+          final key = (f.widget.key as ValueKey).value.toString();
+          final tag = key.substring('cal-range-'.length);
+          final r = tester.getRect(find.byKey(ValueKey(key)));
+          final bar = find.byKey(ValueKey('cal-bar-$tag'));
+          final box = find.byKey(ValueKey('cal-box-$tag'));
+          bool seen(Finder fd) =>
+              fd.evaluate().isNotEmpty && tester.getRect(fd).overlaps(viewport);
+          expect(
+            seen(bar) || seen(box),
+            isTrue,
+            reason: '$key の帯も箱も画面に見えていない（文字 $r、画面 $viewport）',
+          );
+        }
+        // 逆に、実際に見えている回は、ちゃんと描かれている（画面の位置がずれていない）。
+        final scroll = tester.state<ScrollableState>(
+          find.byType(Scrollable).first,
+        );
+        final visibleBars = [
+          for (final e in find.byType(Container).evaluate())
+            if (e.widget.key is ValueKey &&
+                (e.widget.key as ValueKey).value.toString().startsWith(
+                  'cal-bar-',
+                ) &&
+                tester.getRect(find.byWidget(e.widget)).overlaps(viewport))
+              e,
+        ];
+        expect(
+          visibleBars.length,
+          3,
+          reason: '3商品の帯が全部見える位置（実際の位置 ${scroll.position.pixels}）',
+        );
+      });
+
       testWidgets('画面の左の外にある過去の未渡しは、商品名の下にまとめて出す', (tester) async {
         await showOff(tester);
         final p = buildScheduleProducts(

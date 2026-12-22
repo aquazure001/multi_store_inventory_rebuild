@@ -737,7 +737,10 @@ class _ScheduleCalendarState extends State<_ScheduleCalendar> {
     // 初めの表示位置は「今日の14日前」に固定する。
     final initialOffset = x(startView).clamp(0.0, width);
     final hc = _hc ??= ScrollController(initialScrollOffset: initialOffset);
-    double scrollNow() => hc.hasClients ? hc.offset : initialOffset;
+    // 実際に見えている位置。スクロール幅の端で止まった位置も、そのまま使う。
+    final maxOffset = max(0.0, width - viewW);
+    double scrollNow() =>
+        (hc.hasClients ? hc.offset : initialOffset).clamp(0.0, maxOffset);
 
     final months = <DateTime>[];
     for (
@@ -1143,7 +1146,16 @@ class _ScheduleCalendarState extends State<_ScheduleCalendar> {
     // 横にスクロールするたびに、見えている期間で段と行の高さを計算し直す。
     return ListenableBuilder(
       listenable: hc,
-      builder: (context, _) => content(scrollNow()),
+      builder: (context, _) {
+        final off = scrollNow();
+        // 初めの配置で位置が端に寄ったときなど、描いた位置と実際がずれたら描き直す。
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && hc.hasClients && (hc.offset - off).abs() > 0.5) {
+            setState(() {});
+          }
+        });
+        return content(off);
+      },
     );
   }
 }
