@@ -6,8 +6,6 @@ part of '../main.dart';
 //   発注期間   … 統括管理者のみ
 // ─────────────────────────────────────────────
 
-enum _MasterAddResult { added, alreadyExists, skipped }
-
 class SpecialOrderPage extends StatefulWidget {
   const SpecialOrderPage({
     super.key,
@@ -123,13 +121,6 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
   String _fmtDateSlash(DateTime d) =>
       '${d.year}/${d.month.toString().padLeft(2, '0')}/'
       '${d.day.toString().padLeft(2, '0')}';
-  String _normalizeCode(String s) => String.fromCharCodes(
-    s.runes.map((r) {
-      if (r >= 0xFF01 && r <= 0xFF5E) return r - 0xFEE0;
-      if (r == 0x3000) return 0x20;
-      return r;
-    }),
-  ).toLowerCase().trim();
   Future<void> _addItem({SpecialOrderItem? template}) async {
     final result = await _showRegistrationDialog(
       initial: template,
@@ -138,148 +129,123 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     if (result == null) return;
 
     final newId = FirebaseFirestore.instance.collection('_').doc().id;
-    final newItem = SpecialOrderItem(
-      id: newId,
-      type: result['type'] as String,
-      name: result['name'] as String,
-      code: result['code'] as String,
-      salesStart: result['salesStart'] as DateTime,
-      salesEnd: result['salesEnd'] as DateTime,
-      arrival: result['arrival'] as DateTime,
-      createdAt: DateTime.now(),
-      taxExcludedPrice: result['taxExcludedPrice'] as int,
-      reducedTax: result['reducedTax'] as bool,
-    );
-
-    try {
-      await AppSession.doc('special_orders').set({
-        'items': FieldValue.arrayUnion([newItem.toMap()]),
-      }, SetOptions(merge: true));
-
-      final masterAddResult = result['type'] == 'その他'
-          ? _MasterAddResult.skipped
-          : await _addToProductAndTesterMastersIfMissing(newItem);
-
-      if (mounted) {
-        final masterMessage = switch (masterAddResult) {
-          _MasterAddResult.added => '（商品・テスターマスタに追加済み）',
-          _MasterAddResult.alreadyExists => '（商品・テスターマスタは既存コードのため追加なし）',
-          _MasterAddResult.skipped => '',
-        };
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${newItem.name} を登録しました$masterMessage'),
-            backgroundColor: Colors.green,
+    var input = result;
+    while (mounted) {
+      final newItem = _itemFromDialog(newId, input, DateTime.now());
+      if (!mounted) return;
+      try {
+        final saved = await saveWithMasterConfirmation(
+          context,
+          (approved) => runAppMasterPlan(
+            specialDocs,
+            planRegisterSpecial([newItem.toMap()], approved: approved),
           ),
         );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('登録失敗: $e'), backgroundColor: Colors.red),
+        if (!mounted) return;
+        if (saved.saved) {
+          final masterMessage =
+              newItem.type == 'その他' || normalizeMasterCode(newItem.code).isEmpty
+              ? ''
+              : saved.masterAddedItems > 0
+              ? '（商品・テスターマスタに追加済み）'
+              : '（商品・テスターマスタは既存コードのため追加なし）';
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${newItem.name} を登録しました$masterMessage'),
+              backgroundColor: Colors.green,
+            ),
+          );
+          return;
+        }
+        // 確認で戻った場合は、入力した内容のまま直せるように開き直す。
+        final retry = await _showRegistrationDialog(
+          initial: newItem,
+          duplicateMode: template != null,
+          editing: false,
         );
+        if (retry == null) return;
+        input = retry;
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('登録失敗: $e'), backgroundColor: Colors.red),
+          );
+        }
+        return;
       }
     }
   }
+
+  SpecialOrderItem _itemFromDialog(
+    String id,
+    Map<String, dynamic> result,
+    DateTime createdAt,
+  ) => SpecialOrderItem(
+    id: id,
+    type: result['type'] as String,
+    name: result['name'] as String,
+    code: result['code'] as String,
+    salesStart: result['salesStart'] as DateTime,
+    salesEnd: result['salesEnd'] as DateTime,
+    arrival: result['arrival'] as DateTime,
+    createdAt: createdAt,
+    taxExcludedPrice: result['taxExcludedPrice'] as int,
+    reducedTax: result['reducedTax'] as bool,
+  );
 
   /// リスタートAIからコピーした行を貼り付けて、特別発注・新商品発注をまとめて登録する。
   Future<void> _pasteImport() async {
-    final toAdd = await showDialog<List<SpecialOrderItem>>(
-      context: context,
-      builder: (ctx) => _SpecialOrderPasteDialog(existing: _items),
-    );
-    if (toAdd == null || toAdd.isEmpty) return;
-    try {
-      await AppSession.doc('special_orders').set({
-        'items': FieldValue.arrayUnion([for (final i in toAdd) i.toMap()]),
-      }, SetOptions(merge: true));
-      var masterAdded = 0;
-      for (final item in toAdd) {
-        final result = await _addToProductAndTesterMastersIfMissing(item);
-        if (result == _MasterAddResult.added) masterAdded += 1;
-      }
-      if (mounted) {
+    var text = '';
+    while (mounted) {
+      final input =
+          await showDialog<({String text, List<SpecialOrderItem> items})>(
+            context: context,
+            builder: (ctx) =>
+                _SpecialOrderPasteDialog(existing: _items, initialText: text),
+          );
+      if (input == null || input.items.isEmpty || !mounted) return;
+      text = input.text;
+      try {
+        final result = await saveWithMasterConfirmation(
+          context,
+          (approved) => runAppMasterPlan(
+            specialDocs,
+            planRegisterSpecial(
+              [for (final i in input.items) i.toMap()],
+              approved: approved,
+              skipExisting: true,
+            ),
+          ),
+        );
+        if (!mounted) return;
+        // 戻った場合は、何も登録せず貼り付け内容を直せるように開き直す。
+        if (!result.saved) continue;
+        final skipped = input.items.length - result.registered;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('${toAdd.length}件を登録しました（マスタ追加 $masterAdded件）'),
+            content: Text(
+              '${result.registered}件を登録しました（マスタ追加 ${result.masterAddedItems}件'
+              '${skipped > 0 ? '、登録済み $skipped件は除外' : ''}）',
+            ),
             backgroundColor: Colors.green,
           ),
         );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('一括登録失敗: $e'), backgroundColor: Colors.red),
-        );
-      }
-    }
-  }
-
-  Future<_MasterAddResult> _addToProductAndTesterMastersIfMissing(
-    SpecialOrderItem item,
-  ) async {
-    final normalizedCode = _normalizeCode(item.code);
-    if (normalizedCode.isEmpty) return _MasterAddResult.skipped;
-
-    final results = await Future.wait([
-      AppSession.doc('products').get(),
-      AppSession.doc('testers').get(),
-    ]);
-
-    final products = _parseItemsFromDoc(results[0]);
-    final testers = _parseItemsFromDoc(results[1]);
-
-    LegacyItem? existingProduct;
-    for (final product in products) {
-      if (_normalizeCode(product.code) == normalizedCode) {
-        existingProduct = product;
-        break;
+        return;
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('一括登録失敗: $e'), backgroundColor: Colors.red),
+          );
+        }
+        return;
       }
     }
-
-    LegacyItem? existingTester;
-    for (final tester in testers) {
-      if (_normalizeCode(tester.code) == normalizedCode) {
-        existingTester = tester;
-        break;
-      }
-    }
-
-    final masterId = existingProduct?.id ?? existingTester?.id ?? item.id;
-    final masterItem = {
-      'id': masterId,
-      'code': item.code,
-      'name': item.name,
-      'taxExcludedPrice': item.taxExcludedPrice,
-      'reducedTax': item.reducedTax,
-    };
-
-    final writes = <Future<void>>[];
-    if (existingProduct == null) {
-      writes.add(
-        AppSession.doc('products').set({
-          'items': FieldValue.arrayUnion([masterItem]),
-        }, SetOptions(merge: true)),
-      );
-    }
-    if (existingTester == null) {
-      writes.add(
-        AppSession.doc('testers').set({
-          'items': FieldValue.arrayUnion([masterItem]),
-        }, SetOptions(merge: true)),
-      );
-    }
-
-    if (writes.isEmpty) return _MasterAddResult.alreadyExists;
-    await Future.wait(writes);
-    _clearMasterDataCache();
-    return _MasterAddResult.added;
   }
 
   Future<void> _reflectExistingItemsToMasters() async {
     final targetItems = _items
         .where((item) => item.type != 'その他')
-        .where((item) => _normalizeCode(item.code).isNotEmpty)
+        .where((item) => normalizeMasterCode(item.code).isNotEmpty)
         .toList();
 
     if (targetItems.isEmpty) {
@@ -318,80 +284,32 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     if (confirmed != true) return;
 
     try {
-      final results = await Future.wait([
-        AppSession.doc('products').get(),
-        AppSession.doc('testers').get(),
-      ]);
-
-      final products = _parseItemsFromDoc(results[0]);
-      final testers = _parseItemsFromDoc(results[1]);
-
-      final productByCode = <String, LegacyItem>{};
-      for (final product in products) {
-        final code = _normalizeCode(product.code);
-        if (code.isNotEmpty) productByCode[code] = product;
-      }
-
-      final testerByCode = <String, LegacyItem>{};
-      for (final tester in testers) {
-        final code = _normalizeCode(tester.code);
-        if (code.isNotEmpty) testerByCode[code] = tester;
-      }
-
-      final productAdds = <Map<String, dynamic>>[];
-      final testerAdds = <Map<String, dynamic>>[];
-      final productAddCodes = <String>{};
-      final testerAddCodes = <String>{};
-
-      for (final item in targetItems) {
-        final code = _normalizeCode(item.code);
-        final existingProduct = productByCode[code];
-        final existingTester = testerByCode[code];
-        final masterId = existingProduct?.id ?? existingTester?.id ?? item.id;
-        final masterItem = {
-          'id': masterId,
-          'code': item.code,
-          'name': item.name,
-          'taxExcludedPrice': item.taxExcludedPrice,
-          'reducedTax': item.reducedTax,
-        };
-
-        if (existingProduct == null && !productAddCodes.contains(code)) {
-          productAdds.add(masterItem);
-          productAddCodes.add(code);
-        }
-        if (existingTester == null && !testerAddCodes.contains(code)) {
-          testerAdds.add(masterItem);
-          testerAddCodes.add(code);
-        }
-      }
-
-      final writes = <Future<void>>[];
-      if (productAdds.isNotEmpty) {
-        writes.add(
-          AppSession.doc('products').set({
-            'items': FieldValue.arrayUnion(productAdds),
-          }, SetOptions(merge: true)),
-        );
-      }
-      if (testerAdds.isNotEmpty) {
-        writes.add(
-          AppSession.doc('testers').set({
-            'items': FieldValue.arrayUnion(testerAdds),
-          }, SetOptions(merge: true)),
-        );
-      }
-
-      if (writes.isNotEmpty) {
-        await Future.wait(writes);
-        _clearMasterDataCache();
+      final rows = [for (final item in targetItems) item.toMap()];
+      var skipUnapproved = false;
+      Future<MasterSaveResult> save(Set<String> approved) => runAppMasterPlan(
+        specialDocs,
+        planReflectMasters(
+          rows,
+          approved: approved,
+          skipUnapproved: skipUnapproved,
+        ),
+      );
+      if (!mounted) return;
+      var result = await saveWithMasterConfirmation(
+        context,
+        save,
+        cancelLabel: '該当を除いて反映',
+      );
+      if (result.status == MasterSaveStatus.needsConfirm) {
+        skipUnapproved = true;
+        result = await save(const {});
       }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '反映完了：商品 ${productAdds.length} 件、テスター ${testerAdds.length} 件を追加しました',
+              '反映完了：商品 ${result.productsAdded} 件、テスター ${result.testersAdded} 件を追加しました',
             ),
             backgroundColor: Colors.green,
           ),
@@ -407,46 +325,37 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
   }
 
   Future<void> _editItem(SpecialOrderItem item) async {
-    final result = await _showRegistrationDialog(initial: item);
-    if (result == null) return;
-
-    final updated = SpecialOrderItem(
-      id: item.id,
-      type: result['type'] as String,
-      name: result['name'] as String,
-      code: result['code'] as String,
-      salesStart: result['salesStart'] as DateTime,
-      salesEnd: result['salesEnd'] as DateTime,
-      arrival: result['arrival'] as DateTime,
-      createdAt: item.createdAt,
-      taxExcludedPrice: result['taxExcludedPrice'] as int,
-      reducedTax: result['reducedTax'] as bool,
-    );
-
-    try {
-      final doc = await AppSession.doc('special_orders').get();
-      final raw = doc.data() ?? {};
-      final rawItems = (raw['items'] as List? ?? []).map((e) {
-        if (e is Map && (e['id'] ?? '').toString() == item.id) {
-          return updated.toMap();
-        }
-        return e;
-      }).toList();
-      await AppSession.doc('special_orders').update({'items': rawItems});
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('編集しました'),
-            backgroundColor: Colors.green,
+    var input = await _showRegistrationDialog(initial: item);
+    while (input != null && mounted) {
+      final updated = _itemFromDialog(item.id, input, item.createdAt);
+      if (!mounted) return;
+      try {
+        final result = await saveWithMasterConfirmation(
+          context,
+          (approved) => runAppMasterPlan(
+            specialDocs,
+            planEditSpecial(updated.toMap(), approved: approved),
           ),
         );
-      }
-    } catch (e) {
-      if (mounted) {
+        if (!mounted) return;
+        if (result.status == MasterSaveStatus.needsConfirm) {
+          input = await _showRegistrationDialog(initial: updated);
+          continue;
+        }
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('編集失敗: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text(result.saved ? '編集しました' : result.message),
+            backgroundColor: result.saved ? Colors.green : Colors.orange,
+          ),
         );
+        return;
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('編集失敗: $e'), backgroundColor: Colors.red),
+          );
+        }
+        return;
       }
     }
   }
@@ -476,19 +385,25 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     if (confirmed != true) return;
 
     try {
-      final doc = await AppSession.doc('special_orders').get();
-      final raw = doc.data() ?? {};
-      final rawItems = (raw['items'] as List? ?? [])
-          .where((e) => !(e is Map && (e['id'] ?? '').toString() == item.id))
-          .toList();
-      final updates = <String, dynamic>{'items': rawItems};
-      if ((raw['orders'] as Map?)?.containsKey(item.id) == true) {
-        updates['orders.${item.id}'] = FieldValue.delete();
-      }
-      if ((raw['deliveries'] as Map?)?.containsKey(item.id) == true) {
-        updates['deliveries.${item.id}'] = FieldValue.delete();
-      }
-      await AppSession.doc('special_orders').update(updates);
+      final ref = AppSession.doc('special_orders');
+      await guardMasterWrite(
+        () => FirebaseFirestore.instance.runTransaction((transaction) async {
+          final raw = (await transaction.get(ref)).data() ?? {};
+          final rawItems = (raw['items'] as List? ?? [])
+              .where(
+                (e) => !(e is Map && (e['id'] ?? '').toString() == item.id),
+              )
+              .toList();
+          transaction.update(ref, {
+            'items': rawItems,
+            ...masterRevBump(),
+            if ((raw['orders'] as Map?)?.containsKey(item.id) == true)
+              'orders.${item.id}': FieldValue.delete(),
+            if ((raw['deliveries'] as Map?)?.containsKey(item.id) == true)
+              'deliveries.${item.id}': FieldValue.delete(),
+          });
+        }),
+      );
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -510,6 +425,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
   Future<Map<String, dynamic>?> _showRegistrationDialog({
     SpecialOrderItem? initial,
     bool duplicateMode = false,
+    bool? editing,
   }) async {
     String selectedType = initial?.type ?? '特別発注';
     final nameCtrl = TextEditingController(text: initial?.name ?? '');
@@ -525,7 +441,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
         initial?.salesEnd ?? DateTime.now().add(const Duration(days: 90));
     DateTime arrival =
         initial?.arrival ?? DateTime.now().add(const Duration(days: 14));
-    final isEdit = initial != null && !duplicateMode;
+    final isEdit = editing ?? (initial != null && !duplicateMode);
 
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
@@ -560,13 +476,13 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
               '${d.day.toString().padLeft(2, '0')}';
 
           Future<void> autoFillPriceFromCode(String rawCode) async {
-            final normalized = _normalizeCode(rawCode);
+            final normalized = normalizeMasterCode(rawCode);
             if (normalized.isEmpty) return;
 
             final masterData = await _loadMasterData();
             LegacyItem? matchedProduct;
             for (final product in masterData.products) {
-              if (_normalizeCode(product.code) == normalized) {
+              if (normalizeMasterCode(product.code) == normalized) {
                 matchedProduct = product;
                 break;
               }
@@ -580,7 +496,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
             } else {
               SpecialOrderItem? matchedSpecialItem;
               for (final existingItem in _items) {
-                if (_normalizeCode(existingItem.code) == normalized) {
+                if (normalizeMasterCode(existingItem.code) == normalized) {
                   matchedSpecialItem = existingItem;
                   break;
                 }
@@ -625,6 +541,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
                         // 編集では、在庫のまとまりが変わる種類には切り替えられない。
                         final locked =
                             isEdit &&
+                            initial != null &&
                             _isHomeCareType(t, initial.name) !=
                                 _isHomeCareItem(initial);
                         return ChoiceChip(
@@ -1170,6 +1087,9 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
         batch.update(ref, {
           for (final e in updates.entries)
             if (!isLegacyOrder(e.key)) e.key: e.value ?? FieldValue.delete(),
+          // 読み込んだ番号の次を指定し、その後に他の端末が変えていたら全体を中止する。
+          if (updates.containsKey('items'))
+            'masterRev': ((latest.raw['masterRev'] as num?)?.toInt() ?? 0) + 1,
         });
         final legacyRef = ref.collection('private').doc('legacy');
         final legacyDeletes = {
@@ -1185,7 +1105,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
             batch.delete(_customerOrdersRef.doc(order.id));
           }
         }
-        await batch.commit();
+        await guardMasterWrite(batch.commit);
       }
       if (!mounted) return;
       setState(() {
@@ -1673,8 +1593,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     }
 
     final customers = _body(
-      (data) =>
-          CustomerOrderList(data: data, stores: _stores, focus: _focus),
+      (data) => CustomerOrderList(data: data, stores: _stores, focus: _focus),
     );
     if (!isSuperAdmin) {
       return Scaffold(

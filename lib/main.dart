@@ -21,6 +21,8 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import 'core/billing_kind.dart';
+import 'core/master_guard.dart';
+import 'core/master_store.dart';
 import 'core/pdf_file_name.dart';
 import 'core/special_order_logic.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -41,6 +43,7 @@ part 'pages/special_order_rounds.dart';
 part 'pages/special_order_schedule.dart';
 part 'pages/special_order_periods.dart';
 part 'pages/special_order_paste.dart';
+part 'pages/master_confirm.dart';
 part 'pages/store_inventory_page.dart';
 part 'pages/store_list_page.dart';
 part 'pages/settings_page.dart';

@@ -22,13 +22,7 @@ class SpecialOrderPasteRow {
   final SpecialOrderItem? item;
 }
 
-String normalizeSpecialOrderCode(String s) => String.fromCharCodes(
-  s.runes.map((r) {
-    if (r >= 0xFF01 && r <= 0xFF5E) return r - 0xFEE0;
-    if (r == 0x3000) return 0x20;
-    return r;
-  }),
-).toLowerCase().trim();
+String normalizeSpecialOrderCode(String s) => normalizeMasterCode(s);
 
 DateTime? _parsePasteDate(String value) {
   final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value.trim());
@@ -141,9 +135,13 @@ extension on String {
 }
 
 class _SpecialOrderPasteDialog extends StatefulWidget {
-  const _SpecialOrderPasteDialog({required this.existing});
+  const _SpecialOrderPasteDialog({
+    required this.existing,
+    this.initialText = '',
+  });
 
   final List<SpecialOrderItem> existing;
+  final String initialText;
 
   @override
   State<_SpecialOrderPasteDialog> createState() =>
@@ -151,8 +149,14 @@ class _SpecialOrderPasteDialog extends StatefulWidget {
 }
 
 class _SpecialOrderPasteDialogState extends State<_SpecialOrderPasteDialog> {
-  final _ctrl = TextEditingController();
+  late final _ctrl = TextEditingController(text: widget.initialText);
   List<SpecialOrderPasteRow> _rows = [];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialText.isNotEmpty) _check();
+  }
 
   @override
   void dispose() {
@@ -238,7 +242,9 @@ class _SpecialOrderPasteDialogState extends State<_SpecialOrderPasteDialog> {
         ElevatedButton(
           onPressed: newItems.isEmpty
               ? null
-              : () => Navigator.of(context).pop(newItems),
+              : () => Navigator.of(
+                  context,
+                ).pop((text: _ctrl.text, items: newItems)),
           child: Text('${newItems.length}件を登録'),
         ),
       ],

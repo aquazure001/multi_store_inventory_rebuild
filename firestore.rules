@@ -149,6 +149,15 @@ service cloud.firestore {
              id.matches('.*__order_saved_pdfs$');
     }
 
+    // 商品・テスターマスタと特別発注の items を変える書き込みは、masterRev を1つ進めることを
+    // 必須にする。一覧を丸ごと上書きする旧版のアプリを止めるため。
+    function masterRevOk(docId) {
+      return !docId.matches('.*__(products|testers|special_orders)$') ||
+        request.method != 'update' ||
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['items']) ||
+        request.resource.data.get('masterRev', 0) == resource.data.get('masterRev', 0) + 1;
+    }
+
     function isStoresDocId(id) {
       return id.matches('.*__stores$');
     }
@@ -371,7 +380,7 @@ service cloud.firestore {
           : (isSuperAdmin() || isMyOrgDocId(docId)))
       );
 
-      allow write: if isSignedIn() && !isLegacyDocId(docId) && (
+      allow write: if isSignedIn() && !isLegacyDocId(docId) && masterRevOk(docId) && (
         isSpecialOrdersDocId(docId) ? isSuperAdmin() :
         (isBillingDocId(docId) || isBillingPersonalDataDocId(docId) || isBillingAuditDocId(docId))
           ? isSuperAdmin() :
