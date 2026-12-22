@@ -1189,6 +1189,69 @@ void main() {
         );
       });
 
+      testWidgets('箱が左端で欠けていて帯も見えない回は、受付期間の文字を出さない', (tester) async {
+        final today = jstDate(DateTime.now());
+        Map<String, dynamic> item(
+          String id,
+          String name,
+          int from,
+          int to,
+          int arrive,
+        ) => {
+          'id': id,
+          'type': '新規発注',
+          'name': name,
+          'code': name,
+          'salesStart': day(today.add(Duration(days: from))),
+          'salesEnd': day(today.add(Duration(days: to))),
+          'arrival': day(today.add(Duration(days: arrive))),
+        };
+        CustomerOrder order(String id, String itemId, String name) =>
+            CustomerOrder(id, {
+              'lotKey': specialOrderNewProductLotKey(name, name),
+              'itemId': itemId,
+              'itemCode': name,
+              'itemName': name,
+              'customerCode': 'K$id',
+              'storeId': 's1',
+              'qty': 1,
+              'lottery': 'undecided',
+            });
+        final data = SpecialOrderData(
+          {
+            'items': [
+              // 帯は左の外。届く日の箱が、見えている範囲の左端にかかって欠けている。
+              item('e', 'セットC', -45, -35, -16),
+              // 右の方まで使う回があって、横の幅は十分にある。
+              item('f', '美容液', -3, 4, 80),
+            ],
+          },
+          [order('1', 'e', 'セットC')],
+        );
+        await tester.binding.setSurfaceSize(const Size(900, 1200));
+        await tester.pumpWidget(
+          MaterialApp(home: SpecialOrderSchedulePage(data: data)),
+        );
+        await tester.tap(find.text('カレンダー'));
+        await tester.pump();
+        await tester.pump();
+        final c = buildScheduleProducts(
+          data,
+          today,
+        ).firstWhere((p) => p.name == 'セットC');
+        final k = c.productKey;
+        final viewport = tester.getRect(
+          find.byType(SingleChildScrollView).last,
+        );
+        // 箱は欠けて見えているが、文字は出ない。
+        final box = find.byKey(ValueKey('cal-box-$k-0'));
+        expect(box, findsOneWidget);
+        final r = tester.getRect(box);
+        expect(r.left < viewport.left && r.right > viewport.left, isTrue);
+        expect(find.byKey(ValueKey('cal-bar-$k-0')), findsNothing);
+        expect(find.byKey(ValueKey('cal-range-$k-0')), findsNothing);
+      });
+
       testWidgets('画面の左の外にある過去の未渡しは、商品名の下にまとめて出す', (tester) async {
         await showOff(tester);
         final p = buildScheduleProducts(

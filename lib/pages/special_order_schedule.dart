@@ -980,25 +980,27 @@ class _ScheduleCalendarState extends State<_ScheduleCalendar> {
             }
             // 受付期間の文字。帯が見えていれば見えている部分の中（入らなければ帯の下）、
             // 帯が画面の外で箱だけ見える回は、箱の下に出す。
-            cells.add(
-              Positioned(
-                left: plan.textLeft,
-                top: plan.textInside ? top + 6 : top + 26,
-                height: plan.textInside ? 18 : null,
-                child: Container(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    range,
-                    key: ValueKey('cal-range-$tag'),
-                    maxLines: 1,
-                    softWrap: false,
-                    style: _rangeStyle.copyWith(
-                      color: plan.textInside ? Colors.white : r.state.color,
+            if (plan.showText) {
+              cells.add(
+                Positioned(
+                  left: plan.textLeft,
+                  top: plan.textInside ? top + 6 : top + 26,
+                  height: plan.textInside ? 18 : null,
+                  child: Container(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      range,
+                      key: ValueKey('cal-range-$tag'),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: _rangeStyle.copyWith(
+                        color: plan.textInside ? Colors.white : r.state.color,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            );
+              );
+            }
             // 帯の終わりから届く日の箱まで、点線でつなぐ。両端が見えているときだけ。
             final lineFrom = plan.barRight;
             final lineTo = cx(r.arrival) - 10;
@@ -1165,6 +1167,7 @@ class CalendarRoundPlan {
   const CalendarRoundPlan({
     required this.visible,
     required this.barVisible,
+    required this.boxWhole,
     required this.barLeft,
     required this.barRight,
     required this.boxLeft,
@@ -1179,6 +1182,9 @@ class CalendarRoundPlan {
 
   /// 帯が画面にかかる。false で箱だけ見える回は、受付期間の文字を箱の下に出す。
   final bool barVisible;
+
+  /// 箱が全部、画面に収まっている。
+  final bool boxWhole;
   final double barLeft;
   final double barRight;
   final double boxLeft;
@@ -1188,6 +1194,10 @@ class CalendarRoundPlan {
 
   /// 受付期間の文字が帯の中に入る。
   final bool textInside;
+
+  /// 受付期間の文字を出す。帯が見えているか、箱が全部見えている回だけ。
+  /// 箱が画面の端で欠けているだけの回は、文字だけが残って紛らわしいので出さない。
+  bool get showText => barVisible || boxWhole;
 
   /// この回が横に使う範囲（段分けに使う）。
   (double, double) get span {
@@ -1242,6 +1252,7 @@ CalendarRoundPlan calendarRoundPlan(
   return CalendarRoundPlan(
     visible: visible,
     barVisible: barVisible,
+    boxWhole: boxLeft >= winL && boxRight <= winR,
     barLeft: barLeft,
     barRight: barRight,
     boxLeft: boxLeft,
