@@ -112,6 +112,166 @@ void main() {
     expect(data(lost: true).alerts(DateTime.now()), isEmpty);
   });
 
+  group('顧客リストの切替・検索・操作後の表示', () {
+    Map<String, dynamic> item(
+      String id,
+      String type,
+      String name,
+      int from,
+      int to,
+    ) {
+      final today = jstDate(DateTime.now());
+      return {
+        'id': id,
+        'type': type,
+        'name': name,
+        'code': id,
+        'salesStart': day(today.add(Duration(days: from))),
+        'salesEnd': day(today.add(Duration(days: to))),
+        'arrival': day(today.add(Duration(days: to + 10))),
+      };
+    }
+
+    CustomerOrder order(
+      String id,
+      String itemId,
+      String type,
+      String name,
+      String customer, {
+      bool delivered = false,
+      String store = 's1',
+    }) => CustomerOrder(id, {
+      'lotKey': type == 'ホームケアセット'
+          ? specialOrderHomeCareLotKey(itemId, name)
+          : specialOrderNewProductLotKey(itemId, name),
+      'itemId': itemId,
+      'itemCode': itemId,
+      'itemName': name,
+      'customerCode': 'K$id',
+      'customerName': customer,
+      'storeId': store,
+      'qty': 1,
+      'delivered': delivered,
+      'lottery': 'undecided',
+    });
+
+    // h1: 古いホームケア回（届く日を過ぎて未渡しあり）、h2: 今の受付中のホームケア、n1: 新商品の受付中
+    SpecialOrderData build({bool h1Delivered = false}) => SpecialOrderData(
+      {
+        'items': [
+          item('h1', 'ホームケアセット', 'セットA', -60, -50),
+          item('h2', 'ホームケアセット', 'セットB', -5, 5),
+          item('n1', '新規発注', '美容液', -5, 5),
+        ],
+      },
+      [
+        order('1', 'h1', 'ホームケアセット', 'セットA', '山田 太郎', delivered: h1Delivered),
+        order('2', 'h2', 'ホームケアセット', 'セットB', '佐藤 花子'),
+        order('3', 'n1', '新規発注', '美容液', '鈴木 次郎'),
+      ],
+    );
+
+    const stores = [LegacyStore(id: 's1', code: '1', name: '新潟店')];
+
+    Future<void> pump(
+      WidgetTester tester,
+      SpecialOrderData data, {
+      int refreshSeq = 0,
+    }) async {
+      AppSession.email = 're.start.niigata@gmail.com';
+      AppSession.orgId = 'o1';
+      AppSession.role = 'admin';
+      await tester.binding.setSurfaceSize(const Size(900, 2400));
+      await tester.pumpWidget(
+        app(
+          CustomerOrderList(data: data, stores: stores, refreshSeq: refreshSeq),
+        ),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('「ホームケアセット」は状態のタブに関係なく全ての回を新しい順に出し、未渡しの回を目立たせる', (
+      tester,
+    ) async {
+      await pump(tester, build());
+      await tester.tap(find.text('ホームケアセット'));
+      await tester.pump();
+      final bands = tester
+          .widgetList<RoundBand>(find.byType(RoundBand))
+          .toList();
+      expect(bands.length, 2);
+      // 新しい順（届く日が遅い回が先）。
+      expect(bands[0].round.arrival.isAfter(bands[1].round.arrival), isTrue);
+      expect(bands[0].emphasize, isFalse);
+      expect(bands[1].emphasize, isTrue);
+      expect(find.text('鈴木 次郎'), findsNothing);
+      expect(find.byType(RoundStateTabs), findsNothing);
+      await tester.tap(find.text('その他'));
+      await tester.pump();
+      expect(find.byType(RoundBand), findsOneWidget);
+      expect(find.text('すべて'), findsWidgets);
+    });
+
+    testWidgets('検索は全ての回・全ての状態が対象。姓名の空白は無視し、回と状態が出る', (tester) async {
+      await pump(tester, build());
+      // 受付中のタブにいない「山田 太郎」（未渡しありの回）を、空白なしで探せる。
+      await tester.enterText(find.byType(TextField).first, '山田太郎');
+      await tester.pump();
+      expect(find.textContaining('山田 太郎'), findsOneWidget);
+      expect(find.text('佐藤 花子'), findsNothing);
+      expect(find.text('未渡しあり'), findsWidgets); // 状態の札
+      expect(find.textContaining('着の回'), findsOneWidget); // 回の名前
+      // 全角空白入りの検索文字でも同じ。
+      await tester.enterText(find.byType(TextField).first, '山田　太郎');
+      await tester.pump();
+      expect(find.textContaining('山田 太郎'), findsOneWidget);
+      // 商品名でも探せる。
+      await tester.enterText(find.byType(TextField).first, 'セットB');
+      await tester.pump();
+      expect(find.textContaining('佐藤 花子'), findsOneWidget);
+      expect(find.textContaining('山田 太郎'), findsNothing);
+    });
+
+    testWidgets('操作で状態が変わっても、見ているタブとカードは動かず、手動更新で整理される', (tester) async {
+      await pump(tester, build());
+      await tester.tap(find.text('未渡しあり 1'));
+      await tester.pump();
+      expect(find.textContaining('山田 太郎'), findsOneWidget);
+      // 「渡した」にしたデータが届く（ストリームの更新に当たる）。
+      await pump(tester, build(h1Delivered: true));
+      expect(find.textContaining('山田 太郎'), findsOneWidget);
+      expect(find.text('未渡しあり'), findsWidgets);
+      // タブを切り替えると整理される。
+      await tester.tap(find.text('受付中 1'));
+      await tester.pump();
+      await tester.tap(find.text('未渡しあり 0'));
+      await tester.pump();
+      expect(find.textContaining('山田 太郎'), findsNothing);
+    });
+
+    testWidgets('自動で選ばれたタブも、データが変わっても動かない', (tester) async {
+      await pump(tester, build());
+      expect(find.text('受付中'), findsWidgets);
+      // 受付中の回が消えるデータになっても、表示中のタブは変わらない。
+      await pump(
+        tester,
+        SpecialOrderData({
+          'items': [item('h1', 'ホームケアセット', 'セットA', -60, -50)],
+        }, const []),
+      );
+      final selected = tester
+          .widgetList<ChoiceChip>(find.byType(ChoiceChip))
+          .where((c) => c.selected)
+          .length;
+      expect(selected, 1);
+      expect(find.text('受付中 0'), findsOneWidget);
+      final chip = tester.widget<ChoiceChip>(
+        find.byKey(const ValueKey('round-tab-open')),
+      );
+      expect(chip.selected, isTrue);
+    });
+  });
+
   group('顧客リストは商品ごと・受付期間ごとにまとめる', () {
     SpecialOrderData grouped({
       bool oldDelivered = false,
@@ -303,14 +463,12 @@ void main() {
         expect(find.text('未渡しのお客様 2名'), findsNothing);
       });
 
-      testWidgets('対象が0名なら「対象のお客様はいません」', (tester) async {
+      testWidgets('対象が0名なら「未渡しのお客様0名」は出さない', (tester) async {
         // 閲覧できるお店がない（admin でも superAdmin でもない）場合。
         await show(tester, superAdmin: false, stores: const []);
         await tester.tap(find.text('未渡しあり 1'));
         await tester.pump();
-        await tester.tap(find.text('未渡しのお客様 0名').first);
-        await tester.pump();
-        expect(find.text('対象のお客様はいません'), findsOneWidget);
+        expect(find.textContaining('未渡しのお客様'), findsNothing);
       });
     });
 
@@ -398,7 +556,7 @@ void main() {
     );
     expect(enabled(tester, '取っておいた'), isFalse);
     expect(enabled(tester, '渡した'), isTrue);
-    expect(enabled(tester, 'お金をもらった'), isTrue);
+    expect(find.text('お金をもらった'), findsNothing);
     expect(find.byIcon(Icons.edit), findsNothing);
     expect(find.byIcon(Icons.delete), findsNothing);
     expect(find.byType(DropdownButton<String>), findsNothing);
@@ -410,7 +568,7 @@ void main() {
     );
     expect(enabled(tester, '取っておいた'), isFalse);
     expect(enabled(tester, '渡した'), isFalse);
-    expect(enabled(tester, 'お金をもらった'), isTrue);
+    expect(find.text('お金をもらった'), findsNothing);
   });
 
   testWidgets('全画面通知は外側や戻る操作で閉じず、必要数がなくなると閉じる', (tester) async {
@@ -593,7 +751,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.text('取っておいた'), findsOneWidget);
         expect(find.text('渡した'), findsOneWidget);
-        expect(find.text('お金をもらった'), findsOneWidget);
+        expect(find.text('お金をもらった'), findsNothing);
       });
     }
 
@@ -818,7 +976,7 @@ void main() {
         expect(focused.single, ['2']);
       });
 
-      testWidgets('見えないお店だけなら「対象のお客様はいません」', (tester) async {
+      testWidgets('見えないお店だけなら「未渡しのお客様0名」は出さない', (tester) async {
         AppSession.email = 's@example.com';
         AppSession.role = 'member';
         await tester.binding.setSurfaceSize(const Size(900, 1600));
@@ -831,10 +989,7 @@ void main() {
             ),
           ),
         );
-        expect(find.text('未渡しのお客様 0名'), findsOneWidget);
-        await tester.tap(find.text('未渡しのお客様 0名'));
-        await tester.pump();
-        expect(find.text('対象のお客様はいません'), findsOneWidget);
+        expect(find.text('未渡しのお客様 0名'), findsNothing);
       });
     });
 

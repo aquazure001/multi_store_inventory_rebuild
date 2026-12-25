@@ -18,11 +18,10 @@ const Map<String, String> _kLotteryLabels = {
   'lost': 'はずれ',
 };
 
-/// 独立した3つのフラグ。フィールド名と表示名。
+/// 画面で操作する2つのフラグ（「渡した」が最後の段階）。保存済みの入金データ（paid）は消さず、画面には出さない。
 const Map<String, String> _kOrderFlagLabels = {
   'reserved': '取っておいた',
   'delivered': '渡した',
-  'paid': 'お金をもらった',
 };
 
 CollectionReference<Map<String, dynamic>> get _customerOrdersRef =>

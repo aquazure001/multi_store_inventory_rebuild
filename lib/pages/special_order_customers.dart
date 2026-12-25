@@ -13,8 +13,6 @@ const Map<String, String> _kStatusFilters = {
   'off:reserved': 'まだ取っていない',
   'on:delivered': '渡した',
   'off:delivered': 'まだ渡していない',
-  'on:paid': 'お金をもらった',
-  'off:paid': 'まだもらっていない',
 };
 
 bool _matchesStatus(CustomerOrder order, String filter) {
@@ -22,12 +20,24 @@ bool _matchesStatus(CustomerOrder order, String filter) {
   return switch (parts[0]) {
     'lottery' => order.lottery == parts[1],
     'on' => order.flag(parts[1]),
-    'off' => !order.flag(parts[1]) && !(parts[1] != 'paid' && order.isLost),
+    'off' => !order.flag(parts[1]) && !order.isLost,
     _ => true,
   };
 }
 
 String _fmtMd(DateTime d) => '${d.month}/${d.day}';
+
+/// 検索用に、空白（全角も）をすべて除いて小文字にする。姓名の間の空白の有無を無視するため。
+String _compactForSearch(String s) =>
+    s.toLowerCase().replaceAll(RegExp(r'[\s\u3000]+'), '');
+
+/// 検索文字に合う希望か。顧客名・顧客コード・商品名（と商品コード）が対象。
+bool _matchesQuery(CustomerOrder o, String compactQuery) =>
+    compactQuery.isEmpty ||
+    _compactForSearch(o.customerCode).contains(compactQuery) ||
+    _compactForSearch(o.customerName).contains(compactQuery) ||
+    _compactForSearch(o.itemName).contains(compactQuery) ||
+    _compactForSearch(o.itemCode).contains(compactQuery);
 
 /// 1件分の表示（商品と受付期間の下に並べる）。操作できる内容は [isSuperAdmin] で変わる。
 class CustomerOrderRow extends StatelessWidget {
@@ -207,9 +217,7 @@ class CustomerOrderRow extends StatelessWidget {
                           // スタッフはONにするだけ。はずれは取っておく・渡すができない。
                           onSelected:
                               (!isSuperAdmin && order.flag(key)) ||
-                                  (order.isLost &&
-                                      key != 'paid' &&
-                                      !order.flag(key))
+                                  (order.isLost && !order.flag(key))
                               ? null
                               : (value) => onFlag(key, value),
                         ),
@@ -267,7 +275,11 @@ class CustomerOrderList extends StatefulWidget {
     required this.data,
     required this.stores,
     this.focus,
+    this.refreshSeq = 0,
   });
+
+  /// 手動更新のたびに増える数。変わったら、残していたカードを整理する。
+  final int refreshSeq;
 
   final SpecialOrderData data;
   final List<LegacyStore> stores;
@@ -288,6 +300,16 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
   String? _status;
   final Set<String> _selected = {};
   String? _tab; // round state name | 'none' | null=自動
+  // 自動で選んだ受付状態。最初に決めたら、データが変わっても動かさない。
+  String? _autoTab;
+  // 種類の切替: all | homecare | other
+  String _kind = 'all';
+  // 操作で条件から外れたカードを、タブ切替・絞り込み変更・手動更新まで残す。
+  final Set<String> _pinned = {};
+  Map<String, RoundState> _frozenStates = {};
+  String? _anchor;
+  // お客様へ移った回を、4秒後に目立ちが消えても開いたままにする。
+  final Map<String, int> _focusRoundNonce = {};
   bool _byRound = true;
   bool _showFilters = false;
   final Map<String, GlobalKey> _rowKeys = {};
@@ -304,6 +326,11 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
   @override
   void didUpdateWidget(covariant CustomerOrderList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshSeq != widget.refreshSeq) {
+      // 手動更新: 残していたカードと自動選択のタブを作り直す。
+      _autoTab = null;
+      _anchor = null;
+    }
     _scheduleFocus();
   }
 
@@ -342,6 +369,8 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
       _storeId = null;
       _staff = null;
       _status = null;
+      _kind = 'all';
+      _anchor = null;
       _byRound = true;
       _tab = round?.state.name ?? 'none';
       _highlightIds = {for (final o in targets) o.id};
@@ -477,7 +506,7 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
     }
   }
 
-  /// 選んだ分をまとめて変更する。[action] は 'lot:won' / 'on:reserved' / 'off:paid' など。
+  /// 選んだ分をまとめて変更する。[action] は 'lot:won' / 'on:reserved' / 'off:delivered' など。
   Future<void> _bulk(String action) async {
     final parts = action.split(':');
     final kind = parts[0], value = parts[1];
@@ -485,7 +514,7 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
     bool eligible(CustomerOrder o) => switch (kind) {
       'lot' =>
         o.lottery != value && !(value == 'lost' && (o.reserved || o.delivered)),
-      'on' => !o.flag(value) && !(o.isLost && value != 'paid'),
+      'on' => !o.flag(value) && !o.isLost,
       _ => o.flag(value),
     };
     final targets = all.where(eligible).toList();
@@ -802,6 +831,7 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
                   itemIds: round.itemIds,
                   productKey: key,
                 );
+                if (pending.isEmpty) return const SizedBox.shrink();
                 return Align(
                   alignment: Alignment.centerLeft,
                   child: PendingLink(
@@ -876,46 +906,101 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
       for (final o in orders)
         if (o.staffName.isNotEmpty) o.staffName: o.staffName,
     };
-    final q = _query.trim().toLowerCase();
-    final visible = orders.where((o) {
+    final q = _compactForSearch(_query);
+    final searching = q.isNotEmpty;
+    final homeCareView = _kind == 'homecare';
+    // 検索中・ホームケアセット表示中は、受付状態のタブに関係なく全ての回を対象にする。
+    final crossRounds = searching || homeCareView;
+
+    final today = jstDate(DateTime.now());
+    final liveRounds0 = buildRounds(widget.data, today);
+    if (_tab == null && _autoTab == null) {
+      _autoTab = defaultRoundState(liveRounds0).name;
+    }
+    var tab = _tab ?? _autoTab!;
+    // 見ている条件が変わったら、残していたカードと回の状態を取り直す。
+    final anchor =
+        '$tab|$_kind|$_group|$_product|$_storeId|$_staff|$_status|$q|$_byRound';
+    if (_anchor != anchor) {
+      _anchor = anchor;
+      _pinned.clear();
+      _frozenStates = {for (final r in liveRounds0) r.key: r.state};
+    }
+    // 操作で回の状態が変わっても、見ている間は表示上の状態を動かさない。
+    final rounds = [
+      for (final r in liveRounds0)
+        if (_frozenStates.putIfAbsent(r.key, () => r.state) == r.state)
+          r
+        else
+          OrderRound(
+            start: r.start,
+            end: r.end,
+            arrival: r.arrival,
+            state: _frozenStates[r.key]!,
+            items: r.items,
+          ),
+    ];
+
+    // 「未渡しあり」タブは、未渡しのお客様だけ（検索中は対象外）。
+    final unhandedOnly = tab == RoundState.unhanded.name && !crossRounds;
+    bool inScope(CustomerOrder o) {
       if (_group != null && widget.data.groupOfOrder(o) != _group) return false;
       if (_product != null && o.productKey != _product) return false;
       if (_storeId != null && o.storeId != _storeId) return false;
       if (_staff != null && o.staffName != _staff) return false;
       if (_status != null && !_matchesStatus(o, _status!)) return false;
-      if (q.isEmpty) return true;
-      return o.customerCode.toLowerCase().contains(q) ||
-          o.customerName.toLowerCase().contains(q) ||
-          o.itemName.toLowerCase().contains(q) ||
-          o.itemCode.toLowerCase().contains(q);
-    }).toList();
+      if (_kind != 'all') {
+        final isHomeCare = widget.data.groupOfOrder(o) == 'homecare';
+        if (isHomeCare != homeCareView) return false;
+      }
+      if (!_matchesQuery(o, q)) return false;
+      if (unhandedOnly && (o.isLost || o.delivered || o.qty <= 0)) {
+        return false;
+      }
+      return true;
+    }
 
-    final today = jstDate(DateTime.now());
-    final rounds = buildRounds(widget.data, today);
+    final visible = orders
+        .where((o) => inScope(o) || _pinned.contains(o.id))
+        .toList();
+
     // 絞り込み後の希望が入っている回だけを数える。
     final roundOrders = {
       for (final r in rounds) r.key: ordersInRound(widget.data, r, visible),
     };
-    // 発注期間の画面と同じに、希望が0件の回も数える。
-    final liveRounds = rounds;
     final noRound = ordersWithoutRound(widget.data, visible);
     final counts = {
       for (final s in RoundState.values)
-        s: liveRounds.where((r) => r.state == s).length,
+        s: rounds.where((r) => r.state == s).length,
     };
-    var tab = _tab ?? defaultRoundState(liveRounds).name;
     if (tab == 'none' && noRound.isEmpty) {
-      tab = defaultRoundState(liveRounds).name;
+      tab = defaultRoundState(rounds).name;
     }
 
-    // 選んだ状態に入る希望だけを見せる。
+    // 回をまたいで見せる回（新しい順）。ホームケアセット表示では、その種類のある回。
+    final crossList =
+        <OrderRound>[
+          if (crossRounds)
+            for (final r in rounds)
+              if (roundOrders[r.key]!.isNotEmpty ||
+                  (homeCareView && !searching && r.items.any(_isHomeCareItem)))
+                r,
+        ]..sort((a, b) {
+          final c = b.arrival.compareTo(a.arrival);
+          return c != 0 ? c : b.start.compareTo(a.start);
+        });
+
+    // 選んだ状態に入る希望だけを見せる（回をまたぐ表示では全部）。
     final inTab = <CustomerOrder>[
-      if (tab == 'none')
+      if (crossRounds)
+        ...visible
+      else if (tab == 'none')
         ...noRound
       else
-        for (final r in liveRounds)
+        for (final r in rounds)
           if (r.state.name == tab) ...roundOrders[r.key]!,
     ];
+    _pinned.addAll(inTab.map((o) => o.id));
     final total = inTab.fold(0, (acc, o) => acc + o.qty);
     final filtering =
         _group != null ||
@@ -923,64 +1008,95 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
         _storeId != null ||
         _staff != null ||
         _status != null ||
-        q.isNotEmpty;
+        _kind != 'all' ||
+        searching;
     final applied = _appliedFilters(products);
 
-    final content = <Widget>[];
-    if (_byRound && tab != 'none') {
-      for (final r in roundsInState(
-        liveRounds,
-        RoundState.values.byName(tab),
-      )) {
-        final inRound = roundOrders[r.key]!;
-        final byProduct = _byProduct(inRound);
-        final pending = roundHasPendingLink(r.state)
-            ? pendingOrders(widget.data, widget.stores, itemIds: r.itemIds)
-            : const <CustomerOrder>[];
-        content.add(
-          RoundBand(
-            round: r,
-            today: today,
-            pendingCount: pendingCustomerCount(pending),
-            onPending: () => _openPending(pending),
-            expandNonce: inRound.any((o) => _highlightIds.contains(o.id))
-                ? _focusNonce
-                : 0,
-            metrics: roundMetrics(
-              widget.data,
-              r,
-              today,
-              withRequired: AppSession.isSuperAdmin,
+    Widget band(OrderRound r) {
+      final inRound = roundOrders[r.key]!;
+      final byProduct = _byProduct(inRound);
+      final pending = (roundHasPendingLink(r.state) || crossRounds)
+          ? pendingOrders(widget.data, widget.stores, itemIds: r.itemIds)
+          : const <CustomerOrder>[];
+      // 届く日以降で未渡しのお客様がいる回は目立たせる。
+      final emphasize =
+          crossRounds &&
+          pending.isNotEmpty &&
+          r.state != RoundState.open &&
+          r.state != RoundState.upcoming;
+      final focused = inRound.any((o) => _highlightIds.contains(o.id));
+      if (focused) _focusRoundNonce[r.key] = _focusNonce;
+      return RoundBand(
+        round: r,
+        today: today,
+        pendingCount: pendingCustomerCount(pending),
+        onPending: () => _openPending(pending),
+        emphasize: emphasize,
+        expandNonce: focused ? _focusNonce : (_focusRoundNonce[r.key] ?? 0),
+        metrics: roundMetrics(
+          widget.data,
+          r,
+          today,
+          withRequired: AppSession.isSuperAdmin,
+        ),
+        children: [
+          if (inRound.isEmpty)
+            Padding(
+              key: ValueKey('round-empty-${r.key}'),
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                filtering ? '条件に合う希望はありません' : '希望はまだありません',
+                style: TextStyle(color: Colors.grey.shade700),
+              ),
             ),
-            children: [
-              if (inRound.isEmpty)
-                Padding(
-                  key: ValueKey('round-empty-${r.key}'),
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    filtering ? '条件に合う希望はありません' : '希望はまだありません',
-                    style: TextStyle(color: Colors.grey.shade700),
-                  ),
-                ),
-              for (final key in _productKeysSorted(byProduct))
-                _productBlock(key, byProduct[key]!, round: r),
-            ],
+          for (final key in _productKeysSorted(byProduct))
+            _productBlock(key, byProduct[key]!, round: r),
+        ],
+      );
+    }
+
+    Widget noRoundCards() {
+      final byProduct = _byProduct(noRound);
+      return Column(
+        children: [
+          for (final key in _productKeysSorted(byProduct))
+            Card(
+              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _productBlock(key, byProduct[key]!),
+              ),
+            ),
+        ],
+      );
+    }
+
+    final content = <Widget>[];
+    if (crossRounds) {
+      for (final r in crossList) {
+        content.add(band(r));
+      }
+      if (noRound.isNotEmpty) {
+        content.add(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text(
+              '回の指定なし',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: Colors.grey.shade700,
+              ),
+            ),
           ),
         );
+        content.add(noRoundCards());
+      }
+    } else if (_byRound && tab != 'none') {
+      for (final r in roundsInState(rounds, RoundState.values.byName(tab))) {
+        content.add(band(r));
       }
     } else if (tab == 'none') {
-      final byProduct = _byProduct(noRound);
-      for (final key in _productKeysSorted(byProduct)) {
-        content.add(
-          Card(
-            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _productBlock(key, byProduct[key]!),
-            ),
-          ),
-        );
-      }
+      content.add(noRoundCards());
     } else {
       final byProduct = _byProduct(inTab);
       final keys = _productKeysSorted(byProduct);
@@ -1014,12 +1130,43 @@ class _CustomerOrderListState extends State<CustomerOrderList> {
                       onChanged: (v) => setState(() => _query = v),
                     ),
                     const SizedBox(height: 8),
-                    RoundStateTabs(
-                      selected: tab,
-                      counts: counts,
-                      extra: noRound.length,
-                      onSelected: (v) => setState(() => _tab = v),
+                    SegmentedButton<String>(
+                      key: const ValueKey('kind-switch'),
+                      showSelectedIcon: false,
+                      style: const ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      segments: const [
+                        ButtonSegment(value: 'all', label: Text('すべて')),
+                        ButtonSegment(
+                          value: 'homecare',
+                          label: Text('ホームケアセット'),
+                        ),
+                        ButtonSegment(value: 'other', label: Text('その他')),
+                      ],
+                      selected: {_kind},
+                      onSelectionChanged: (v) =>
+                          setState(() => _kind = v.first),
                     ),
+                    const SizedBox(height: 8),
+                    if (crossRounds)
+                      Text(
+                        searching
+                            ? '検索中は、全ての回・全ての状態から探しています'
+                            : 'ホームケアセットの全ての回を、新しい順に表示しています',
+                        key: const ValueKey('cross-note'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey.shade700,
+                        ),
+                      )
+                    else
+                      RoundStateTabs(
+                        selected: tab,
+                        counts: counts,
+                        extra: noRound.length,
+                        onSelected: (v) => setState(() => _tab = v),
+                      ),
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 8,

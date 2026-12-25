@@ -523,8 +523,7 @@ class _ProductPeriodCardState extends State<ProductPeriodCard> {
             '当たり ${sum((o) => o.lottery == 'won')}・'
             'はずれ ${sum((o) => o.isLost)}　'
             '取っておいた ${sum((o) => o.reserved)}　'
-            '渡した ${sum((o) => o.delivered)}　'
-            'お金をもらった ${sum((o) => o.paid)}',
+            '渡した ${sum((o) => o.delivered)}',
             style: const TextStyle(fontSize: 12),
           ),
           for (final store in widget.stores)

@@ -42,6 +42,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
   String? _roundTab; // RoundState の名前。null=自動
   bool _byRound = true;
   CustomerFocus? _focus; // 顧客リストで移る先
+  int _refreshSeq = 0; // 手動更新のたびに増やす（顧客リストが残していたカードを整理する）
   int _focusSeq = 0;
   TabController? _tabCtl;
 
@@ -71,6 +72,7 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
       _stores = allStores.where((s) => viewable.contains(s.id)).toList();
       await _subscription?.cancel();
       if (!mounted) return;
+      _refreshSeq++;
       _subscription =
           _watchSpecialOrders(
             allStores: AppSession.isAdmin || AppSession.isSuperAdmin,
@@ -1593,7 +1595,12 @@ class _SpecialOrderPageState extends State<SpecialOrderPage> {
     }
 
     final customers = _body(
-      (data) => CustomerOrderList(data: data, stores: _stores, focus: _focus),
+      (data) => CustomerOrderList(
+        data: data,
+        stores: _stores,
+        focus: _focus,
+        refreshSeq: _refreshSeq,
+      ),
     );
     if (!isSuperAdmin) {
       return Scaffold(

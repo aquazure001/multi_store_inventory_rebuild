@@ -507,6 +507,7 @@ class RoundBandHeader extends StatelessWidget {
     required this.metrics,
     this.onPending,
     this.pendingCount = 0,
+    this.emphasize = false,
   });
 
   final OrderRound round;
@@ -516,6 +517,9 @@ class RoundBandHeader extends StatelessWidget {
   /// 届き待ち・未渡しありの回で、対象のお客様へ移る。
   final VoidCallback? onPending;
   final int pendingCount;
+
+  /// 未渡しのある回として目立たせるとき。状態に関係なく移動の案内を出す。
+  final bool emphasize;
 
   @override
   Widget build(BuildContext context) {
@@ -568,7 +572,9 @@ class RoundBandHeader extends StatelessWidget {
                 metrics.required! > 0 ? Colors.red.shade700 : color,
                 bold: metrics.required! > 0,
               ),
-            if (onPending != null && roundHasPendingLink(round.state))
+            if (onPending != null &&
+                pendingCount > 0 &&
+                (roundHasPendingLink(round.state) || emphasize))
               PendingLink(
                 label: '未渡しのお客様 $pendingCount名',
                 onTap: onPending!,
@@ -602,6 +608,7 @@ class RoundBand extends StatelessWidget {
     this.onPending,
     this.pendingCount = 0,
     this.expandNonce = 0,
+    this.emphasize = false,
   });
 
   final OrderRound round;
@@ -611,6 +618,9 @@ class RoundBand extends StatelessWidget {
   final VoidCallback? onPending;
   final int pendingCount;
 
+  /// 未渡しのお客様がいる回を、赤い枠と薄い赤の背景で目立たせる。
+  final bool emphasize;
+
   /// 0 より大きいと、閉じていても開いた状態で作り直す（お客様へ移るとき）。
   final int expandNonce;
 
@@ -619,10 +629,14 @@ class RoundBand extends StatelessWidget {
     final done = round.state == RoundState.done;
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      color: done ? Colors.grey.shade100 : Colors.white,
+      color: emphasize
+          ? Colors.red.shade50
+          : (done ? Colors.grey.shade100 : Colors.white),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: round.state.color.withValues(alpha: 0.5)),
+        side: emphasize
+            ? BorderSide(color: Colors.red.shade600, width: 2)
+            : BorderSide(color: round.state.color.withValues(alpha: 0.5)),
       ),
       child: ExpansionTile(
         // PageStorageKey にすると、中の入力欄のスクロール復元と衝突するので使わない。
@@ -638,6 +652,7 @@ class RoundBand extends StatelessWidget {
           metrics: metrics,
           onPending: onPending,
           pendingCount: pendingCount,
+          emphasize: emphasize,
         ),
         children: children,
       ),

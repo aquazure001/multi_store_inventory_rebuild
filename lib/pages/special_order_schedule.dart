@@ -450,7 +450,9 @@ class _ScheduleRoundLine extends StatelessWidget {
                 color: round.state.color,
               ),
             ),
-          if (api != null && roundHasPendingLink(round.state))
+          if (api != null &&
+              roundHasPendingLink(round.state) &&
+              pendingCustomerCount(api!.pendingOf(itemIds, null)) > 0)
             PendingLink(
               label:
                   '未渡しのお客様 ${pendingCustomerCount(api!.pendingOf(itemIds, null))}名',
