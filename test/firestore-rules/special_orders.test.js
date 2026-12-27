@@ -18,7 +18,7 @@ const MAIN = 'inventory_shared_v1/org_o1__special_orders';
 let env;
 
 const as = (uid, email = `${uid}@example.com`) =>
-  env.authenticatedContext(uid, { email }).firestore();
+  env.authenticatedContext(uid, { email, firebase: { sign_in_provider: 'password' } }).firestore();
 const staff = () => as('staff');
 const admin = () => as('orgadmin');
 const superAdmin = () => as('boss', SUPER);

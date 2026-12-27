@@ -18,8 +18,57 @@ service cloud.firestore {
 
     // ── 共通ヘルパー ──────────────────────────────────────
 
+    // The broker uses a machine Firebase Auth identity, not project-level
+    // Firestore IAM. This identity cannot read general inventory records.
+    function isSsoService() {
+      return request.auth != null
+        && request.auth.uid == 'tanomu-sso-service-v1'
+        && request.auth.token.firebase.sign_in_provider == 'custom'
+        && 'tanomu_sso_service' in request.auth.token
+        && request.auth.token.tanomu_sso_service == true
+        && exists(/databases/$(database)/documents/private_sso_config/pilot)
+        && get(/databases/$(database)/documents/private_sso_config/pilot).data.enabled == true;
+    }
+    function ssoPilot() {
+      return get(/databases/$(database)/documents/private_sso_config/pilot).data;
+    }
+    function validSsoSessionRecord(data) {
+      return data.keys().hasOnly(['uid','tenant','revision','sourceUid','sourceAuthTime','until','expiresAt','active','privilegedApproved'])
+        && data.uid == ssoPilot().uid && data.tenant == ssoPilot().tenant
+        && data.revision is string && data.revision.matches('^[a-f0-9]{64}$')
+        && data.sourceUid is string && data.sourceAuthTime is int
+        && data.until is int && data.until > request.time.toMillis()
+        && data.until <= request.time.toMillis() + 3600000
+        && data.expiresAt is timestamp && data.expiresAt > request.time
+        && data.expiresAt <= request.time + duration.value(120,'s')
+        && data.active is bool && data.privilegedApproved is bool;
+    }
+    // Ordinary password sign-ins are unchanged. For custom sign-ins the
+    // server-issued SSO session must still exist and be within its deadline.
+    // The private session document cannot be read or written by the client.
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null && request.auth.uid != 'tanomu-sso-service-v1' && (
+        request.auth.token.firebase.sign_in_provider != 'custom'
+        || (
+          'tanomu_sso' in request.auth.token
+          && request.auth.token.tanomu_sso == true
+          && request.auth.token.tanomu_sso_until is int
+          && request.time.toMillis() < request.auth.token.tanomu_sso_until
+          && request.auth.token.tanomu_sso_id is string
+          && request.auth.token.tanomu_sso_id.matches('^[a-f0-9]{64}$')
+          && exists(/databases/$(database)/documents/private_sso_sessions/$(request.auth.token.tanomu_sso_id))
+          && get(/databases/$(database)/documents/private_sso_sessions/$(request.auth.token.tanomu_sso_id)).data.uid == request.auth.uid
+          && get(/databases/$(database)/documents/private_sso_sessions/$(request.auth.token.tanomu_sso_id)).data.revision == request.auth.token.tanomu_sso_revision
+          && get(/databases/$(database)/documents/private_sso_sessions/$(request.auth.token.tanomu_sso_id)).data.expiresAt > request.time
+          && get(/databases/$(database)/documents/private_sso_sessions/$(request.auth.token.tanomu_sso_id)).data.active == true
+          && exists(/databases/$(database)/documents/private_sso_config/pilot)
+          && ssoPilot().enabled == true && request.auth.uid == ssoPilot().uid
+          && myOrgId() == ssoPilot().tenant
+          && get(/databases/$(database)/documents/private_sso_sessions/$(request.auth.token.tanomu_sso_id)).data.tenant == ssoPilot().tenant
+          && (myRole() != 'admin' && request.auth.token.email != 're.start.niigata@gmail.com'
+              || get(/databases/$(database)/documents/private_sso_sessions/$(request.auth.token.tanomu_sso_id)).data.privilegedApproved == true)
+        )
+      );
     }
 
     function isSuperAdmin() {
@@ -268,6 +317,7 @@ service cloud.firestore {
     //           （このメンバー管理画面の店舗閲覧設定用、他フィールドは
     //           一切変更不可）。
     match /users/{uid} {
+      allow get: if isSsoService() && uid == ssoPilot().uid;
       allow read: if isSignedIn();
 
       allow create: if isSignedIn()
@@ -327,6 +377,7 @@ service cloud.firestore {
     // 作成: 現在どの組織にも属していないユーザーのみ（新規組織作成）
     // 更新・削除: 自組織の管理者、または統括管理者のみ
     match /orgs/{orgId} {
+      allow get: if isSsoService() && orgId == ssoPilot().tenant;
       allow read: if isSignedIn();
 
       allow create: if isSignedIn() && myOrgId() == '' && canCreateOrg(orgId);
@@ -533,6 +584,23 @@ service cloud.firestore {
     }
 
     // ── それ以外の未定義パスはすべて拒否 ──────────────────
+    match /private_sso_config/{id} {
+      allow get: if id == 'pilot' && isSsoService();
+      allow write, list: if false;
+    }
+    match /private_sso_sessions/{sid} {
+      allow get: if isSsoService() && resource.data.uid == ssoPilot().uid
+        && resource.data.tenant == ssoPilot().tenant;
+      allow create: if isSsoService() && sid.matches('^[a-f0-9]{64}$')
+        && validSsoSessionRecord(request.resource.data) && request.resource.data.active == true;
+      allow update: if isSsoService() && resource.data.uid == ssoPilot().uid
+        && resource.data.tenant == ssoPilot().tenant
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expiresAt','active'])
+        && (request.resource.data.active == false
+            || (resource.data.active == true && validSsoSessionRecord(request.resource.data)));
+      allow list, delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

@@ -20,6 +20,7 @@ class AuthGate extends StatelessWidget {
         if (snapshot.data == null) {
           return const LoginPage();
         }
+        if (_tanomuSsoEnabled && _tanomuPairCode != null) return const _TanomuPairPage();
         return const _UserLoader();
       },
     );
@@ -241,6 +242,10 @@ class _LoginPageState extends State<LoginPage> {
       _error = null;
     });
     try {
+      if (_tanomuSsoEnabled && kIsWeb) {
+        await FirebaseAuth.instance.setPersistence(Persistence.LOCAL);
+        _tanomuNewSession=false;
+      }
       await FirebaseAuth.instance.signInWithEmailAndPassword(
         email: _emailCtrl.text.trim(),
         password: _passwordCtrl.text,

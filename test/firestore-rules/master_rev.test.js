@@ -5,8 +5,8 @@ const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@fir
 const { doc, setDoc, updateDoc, deleteDoc, arrayUnion, increment } = require('firebase/firestore');
 let env;
 const P = (s) => `inventory_shared_v1/org_o1__${s}`;
-const admin = () => env.authenticatedContext('orgadmin', { email: 'a@example.com' }).firestore();
-const superA = () => env.authenticatedContext('boss', { email: 're.start.niigata@gmail.com' }).firestore();
+const admin = () => env.authenticatedContext('orgadmin', { email: 'a@example.com', firebase: { sign_in_provider: 'password' } }).firestore();
+const superA = () => env.authenticatedContext('boss', { email: 're.start.niigata@gmail.com', firebase: { sign_in_provider: 'password' } }).firestore();
 const d = (s, db = admin()) => doc(db, P(s));
 const row = (c) => ({ id: c, code: c, name: '架空' + c });
 before(async () => { env = await initializeTestEnvironment({ projectId: 'demo-master-rev', firestore: { rules: fs.readFileSync(path.join(__dirname, '../../firestore.rules'), 'utf8') } }); });

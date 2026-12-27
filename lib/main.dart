@@ -29,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'firebase_options.dart';
 
 part 'app_root.dart';
+part 'tanomu_sso.dart';
 part 'pages/delivery_processing_page.dart';
 part 'pages/order_list_page.dart';
 part 'pages/past_order_pdf_page.dart';
@@ -124,13 +125,14 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   await _activateAppCheck();
+  final ssoSession = await _initializeTanomuSso();
   // オフライン永続化を有効化。
   // ページ遷移のたびにネットワーク往復が発生するのを防ぎ、直近に読んだ
   // ドキュメントはローカル(IndexedDB)キャッシュから即座に返せるようにする。
   // Web版でも cloud_firestore の Settings.persistenceEnabled で同様に有効化できる
   // （旧バージョンのみ enablePersistence() が別途必要だったが、現行版では不要）。
-  FirebaseFirestore.instance.settings = const Settings(
-    persistenceEnabled: true,
+  FirebaseFirestore.instance.settings = Settings(
+    persistenceEnabled: !ssoSession,
   );
   runApp(const MultiStoreInventoryApp());
 }
