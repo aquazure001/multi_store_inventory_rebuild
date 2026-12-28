@@ -113,32 +113,41 @@ class _TanomuPairPage extends StatefulWidget {
   State<_TanomuPairPage> createState()=>_TanomuPairPageState();
 }
 class _TanomuPairPageState extends State<_TanomuPairPage> {
+  final _email=TextEditingController();
   final _password=TextEditingController();
   String _message='';
   bool _busy=false;
-  @override void dispose(){_password.dispose();super.dispose();}
+  @override void dispose(){_email.dispose();_password.dispose();super.dispose();}
   Future<void> _pair() async {
-    final code=_tanomuPairCode,user=FirebaseAuth.instance.currentUser;
-    if(code==null||user?.email==null||_busy||_password.text.isEmpty)return;
+    final code=_tanomuPairCode,email=_email.text.trim();
+    if(code==null||email.isEmpty||_busy||_password.text.isEmpty)return;
     setState(()=>_busy=true);
     try{
-      await user!.reauthenticateWithCredential(EmailAuthProvider.credential(email:user.email!,password:_password.text));
+      final auth=FirebaseAuth.instance;
+      // Authenticate the explicitly entered inventory account using the normal
+      // Firebase password flow; the broker still verifies the exact pilot UID.
+      await auth.setPersistence(Persistence.LOCAL);
+      final credential=await auth.signInWithEmailAndPassword(email:email,password:_password.text);
       _password.clear();
+      final user=credential.user;
+      if(user==null||user.uid!=auth.currentUser?.uid)throw StateError('invalid account');
+      _tanomuNewSession=false;
       await user.getIdToken(true);
       final result=await _callTanomuSso('pair',code);
       if(result['paired']!=true)throw StateError('denied');
       _tanomuPairCode=null;
       if(mounted)setState(()=>_message='本人確認が完了しました。TANOMUへ戻って連携を確定してください。');
-    }catch(_){if(mounted)setState(()=>_message='連携できませんでした。');}
-    finally{if(mounted)setState(()=>_busy=false);}
+    }catch(_){if(mounted)setState(()=>_message='ログインまたは連携ができませんでした。入力したアカウントをご確認ください。');}
+    finally{if(mounted){_password.clear();setState(()=>_busy=false);}}
   }
   @override Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:const Text('TANOMUログイン連携')),
     body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:440),child:ListView(shrinkWrap:true,padding:const EdgeInsets.all(16),children:[
-      const Text('現在ログインしている在庫管理アカウントをTANOMUと連携します。権限は変更されません。'),
+      const Text('連携する在庫管理アカウントのメールアドレスとパスワードを入力してください。権限は変更されません。'),
       const SizedBox(height:12),
       Text('現在のアカウント: ${FirebaseAuth.instance.currentUser?.email??''}'),
-      TextField(controller:_password,obscureText:true,decoration:const InputDecoration(labelText:'在庫管理のパスワード')),
+      TextField(controller:_email,keyboardType:TextInputType.emailAddress,autocorrect:false,autofillHints:const [AutofillHints.username],decoration:const InputDecoration(labelText:'在庫管理のメールアドレス')),
+      TextField(controller:_password,obscureText:true,autofillHints:const [AutofillHints.password],decoration:const InputDecoration(labelText:'在庫管理のパスワード')),
       FilledButton(onPressed:_busy||_tanomuPairCode==null?null:_pair,child:const Text('本人確認して連携')),
       Text(_message),
     ]))),

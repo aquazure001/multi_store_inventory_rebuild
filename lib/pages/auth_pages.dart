@@ -17,10 +17,10 @@ class AuthGate extends StatelessWidget {
             body: Center(child: CircularProgressIndicator()),
           );
         }
+        if (_tanomuSsoEnabled && _tanomuPairCode != null) return const _TanomuPairPage();
         if (snapshot.data == null) {
           return const LoginPage();
         }
-        if (_tanomuSsoEnabled && _tanomuPairCode != null) return const _TanomuPairPage();
         return const _UserLoader();
       },
     );
